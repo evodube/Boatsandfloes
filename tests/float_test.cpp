@@ -203,7 +203,7 @@ int main()
 			Deg(walk.maxRoll), walk.maxHeave * 100.0, Deg(jump.maxRoll), jump.maxHeave * 100.0);
 		Check(jump.maxRoll > walk.maxRoll * 1.15, "jumping onto it tips it further than walking on");
 		Check(jump.maxHeave > walk.maxHeave * 1.15, "...and sinks it further");
-		const Run later = Simulate(jumped, loads, 20.0);
+		const Run later = Simulate(jumped, loads, 60.0);
 		const Pose s = jumped.Static(0.0, 1.5, 90.0, 1.2);
 		Check(Near(later.end.roll, s.roll) && Near(later.end.heave, s.heave), "after the landing it settles where standing would");
 		Floater calm = Make(MediumFloe(), IceParams());

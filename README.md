@@ -41,7 +41,8 @@ armour. Big floes barely move.
   bobs and rocks at the pace that gives it (3.5-4 s from side to side, as a real slab does; one narrower than 6 m
   quicker in proportion, a 3 m slab about 2 s), with nothing else
   scaled: a 3 m slab dips 15-26 cm and tips up to `MaxTilt` near its edge, a 6 m one sways 2-4 degrees, a 14 x 22 m
-  one barely moves. Landing on a floe moving, or jumping off it, shoves it across the water with your momentum
+  one barely moves. Pushed hard, its low edge going under, the water lifts that edge back up, more the deeper it goes:
+  it slows and swings back smoothly, sinking and righting together, rather than running into a limit and sitting there. Landing on a floe moving, or jumping off it, shoves it across the water with your momentum
   (times `Push`, 4 at 1: a 3.5 m slab slides about 20 cm); the water slows it and it drifts back over half a minute. Landing from a jump adds the fall's momentum; walking on hands the weight over in 0.3 seconds. A
   boat's low gunwale never goes under (`LowSide`), and **neither does its floor**: when a boat is found, its model is read
   once from its file and the top of its triangles found under 45 points (9 along, 5 across: its floor, seats and

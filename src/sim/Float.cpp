@@ -30,11 +30,19 @@ namespace floatsim
 
 		const Shape& ShapeOf(Kind a_kind) { return a_kind == Kind::kIce ? kIceShape : kBoatShape; }
 
-		// one degree of freedom, semi-implicit Euler
-		void Integrate(double& a_x, double& a_v, double a_force, double a_k, double a_inertia, double a_zeta, double a_h)
+		// one degree of freedom, semi-implicit Euler. With a_limit, the spring stiffens the further it goes (k times
+		// 1 + kFirm (x / a_limit)^2): pushed hard it slows and swings back short of the limit, smoothly, instead of
+		// running into it and sitting there
+		constexpr double kFirm = 1.5;
+		void Integrate(double& a_x, double& a_v, double a_force, double a_k, double a_inertia, double a_zeta, double a_h, double a_limit = 0.0)
 		{
 			const double c = 2.0 * a_zeta * std::sqrt(a_k * a_inertia);
-			const double a = (a_force - a_k * a_x - c * a_v) / a_inertia;
+			double       k = a_k;
+			if (a_limit > 0.0) {
+				const double r = a_x / a_limit;
+				k *= 1.0 + kFirm * r * r;
+			}
+			const double a = (a_force - k * a_x - c * a_v) / a_inertia;
 			a_v += a * a_h;
 			a_x += a_v * a_h;
 		}
@@ -217,12 +225,37 @@ namespace floatsim
 			}
 		};
 
+		// ice firms up towards its limits (the water taking it as its edge goes under), so it never pins against them
+		const bool   ice = _hull.kind == Kind::kIce;
+		const double firmTilt = ice ? (std::max)(_params.maxTilt, 0.02) : 0.0;
+		const double firmSink = ice ? DropLimit() : 0.0;
+
 		const int    n = (std::max)(1, static_cast<int>(std::ceil(a_dt / kMaxStep)));
 		const double h = a_dt / n;
 		for (int i = 0; i < n; ++i) {
-			Integrate(_pose.heave, _vel.heave, t.fh, t.kh, t.mh, _params.heaveDamping, h);
-			Integrate(_pose.roll, _vel.roll, t.mr, t.kr, t.ir, _params.rockDamping, h);
-			Integrate(_pose.pitch, _vel.pitch, t.mp, t.kp, t.ip, _params.rockDamping, h);
+			// The low edge going under: the ice there pushes up on that edge, harder the deeper it goes, lifting the
+			// floe and righting it together (rather than either being cut off where it's shown)
+			double fh = t.fh, mr = t.mr, mp = t.mp;
+			if (ice) {
+				const double down = DropLimit();
+				const double hb = 0.5 * _hull.beam, hl = 0.5 * _hull.length;
+				const double corner = _pose.heave + std::abs(_pose.roll) * hb + std::abs(_pose.pitch) * hl;
+				const double knee = 0.5 * down;
+				if (corner > knee) {
+					const double e = (corner - knee) / down;
+					const double lift = t.kh * down * 6.0 * e * e;  // N: at the limit, 1.5 times what holding it there takes
+					const double sr = _pose.roll >= 0.0 ? 1.0 : -1.0, sp = _pose.pitch >= 0.0 ? 1.0 : -1.0;
+					const double cv = _vel.heave + sr * _vel.roll * hb + sp * _vel.pitch * hl;  // how fast the edge goes down
+					const double drag = cv > 0.0 ? 2.0 * std::sqrt(t.kh * t.mh) * 0.5 * e * cv : 0.0;  // the water it pushes into
+					const double up = lift + drag;
+					fh -= up;
+					mr -= up * hb * sr;
+					mp -= up * hl * sp;
+				}
+			}
+			Integrate(_pose.heave, _vel.heave, fh, t.kh, t.mh, _params.heaveDamping, h, firmSink);
+			Integrate(_pose.roll, _vel.roll, mr, t.kr, t.ir, _params.rockDamping, h, firmTilt);
+			Integrate(_pose.pitch, _vel.pitch, mp, t.kp, t.ip, _params.rockDamping, h, firmTilt);
 			stop(_pose.heave, _vel.heave, -_hull.freeboard, sinkStop);
 			stop(_pose.roll, _vel.roll, -tiltStop, tiltStop);
 			stop(_pose.pitch, _vel.pitch, -tiltStop, tiltStop);
@@ -299,8 +332,8 @@ namespace floatsim
 			p.pitch *= corner / tilt;
 		}
 		if (const double sink = p.heave + corner; sink > 1e-9) {
-			// ice eases in early and gently, so a landing sinks it into the water rather than hitting a floor
-			p.heave = SoftLimit(sink, down, _hull.kind == Kind::kIce ? 0.25 : 0.6) - corner;
+			// (ice is kept within it by the water lifting its low edge, in Step: this only catches what gets past)
+			p.heave = SoftLimit(sink, down, _hull.kind == Kind::kIce ? 0.85 : 0.6) - corner;
 		}
 		if (_params.limitRise && corner - p.heave > up) {
 			// sink it a little rather than lift the high edge out of the water (the low edge still stays within
@@ -374,6 +407,17 @@ namespace floatsim
 	{
 		const Load  l{ a_u, a_v, a_mass, a_height };
 		const Terms t = Compute(&l, 1);
-		return { t.fh / t.kh, t.mr / t.kr, t.mp / t.kp };
+		Pose        p{ t.fh / t.kh, t.mr / t.kr, t.mp / t.kp };
+		if (_hull.kind == Kind::kIce) {
+			// the firming spring and the water lifting the low edge: let a copy settle under the load
+			Floater f = *this;
+			f.Reset();
+			f._params.push = 0.0;
+			for (int i = 0; i < 40 * 60; ++i) {
+				f.Step(1.0 / 60.0, &l, 1);
+			}
+			p = f.Raw();
+		}
+		return p;
 	}
 }

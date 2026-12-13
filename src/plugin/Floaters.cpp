@@ -744,11 +744,11 @@ namespace Floaters
 		// How far out in open water a boat lies: the waves and drift it gets. Deep water all round, a little way out from
 		// it, is open; land near it on some sides, some of that. Moored (tied with a rope, or something solid right
 		// beside it: a dock, a jetty, another boat) it bobs half as much and barely drifts.
-		void OpenWater(Floater& a_f, RE::TESObjectREFR* a_ref, RE::TESObjectCELL* a_cell)
+		void OpenWater(Floater& a_f, RE::TESObjectREFR* a_ref)
 		{
 			a_f.openWaves = a_f.openDrift = 0.0f;
 			const auto tes = RE::TES::GetSingleton();
-			if (a_f.kind != Kind::kBoat || !tes || !a_cell) {
+			if (a_f.kind != Kind::kBoat || !tes) {
 				return;
 			}
 			const float water = a_f.pivot.z;
@@ -769,8 +769,10 @@ namespace Floaters
 				for (const auto& r : a_f.riders) {
 					riders.insert(r.id);
 				}
-				a_cell->ForEachReferenceInRange(a_f.pivot, a_f.radius + 600.0f, [&](RE::TESObjectREFR* a_other) {
-					if (!a_other || a_other == a_ref || a_other->IsDisabled() || a_other->IsDeleted() || a_other->IsActor() || riders.contains(a_other->GetFormID())) {
+				const float reach = a_f.radius + 600.0f;
+				tes->ForEachReferenceInRange(a_ref, reach + std::sqrt(FlatDistanceSq(a_ref->GetPosition(), a_f.pivot)), [&](RE::TESObjectREFR* a_other) {
+					if (moored || !a_other || a_other == a_ref || a_other->IsDisabled() || a_other->IsDeleted() || a_other->IsActor() || riders.contains(a_other->GetFormID()) ||
+						FlatDistanceSq(a_other->GetPosition(), a_f.pivot) > (reach + 2000.0f) * (reach + 2000.0f)) {
 						return RE::BSContainer::ForEachResult::kContinue;
 					}
 					const auto o3D = a_other->Get3D();
@@ -790,9 +792,10 @@ namespace Floaters
 			a_f.openDrift = open * (moored ? 0.1f : 1.0f);
 		}
 
-		void FindRiders(RE::TESObjectREFR* a_ref, RE::TESObjectCELL* a_cell, std::vector<Floater*>& a_pieces)
+		void FindRiders(RE::TESObjectREFR* a_ref, std::vector<Floater*>& a_pieces)
 		{
-			if (!a_cell || a_pieces.empty()) {
+			const auto tes = RE::TES::GetSingleton();
+			if (!tes || a_pieces.empty()) {
 				return;
 			}
 			const auto  root = a_ref->Get3D();
@@ -803,8 +806,11 @@ namespace Floaters
 					taken.insert(r.id);
 				}
 			}
-			a_cell->ForEachReferenceInRange(root ? root->worldBound.center : a_ref->GetPosition(), reach, [&](RE::TESObjectREFR* a_other) {
-				if (!a_other || a_other == a_ref || a_other->IsDisabled() || a_other->IsDeleted() || a_other->IsActor() || taken.contains(a_other->GetFormID())) {
+			const RE::NiPoint3 centre = root ? root->worldBound.center : a_ref->GetPosition();
+			const float        offset = std::sqrt(FlatDistanceSq(centre, a_ref->GetPosition()));
+			tes->ForEachReferenceInRange(a_ref, reach + offset, [&](RE::TESObjectREFR* a_other) {
+				if (!a_other || a_other == a_ref || a_other->IsDisabled() || a_other->IsDeleted() || a_other->IsActor() || taken.contains(a_other->GetFormID()) ||
+					FlatDistanceSq(a_other->GetPosition(), centre) > reach * reach) {
 					return RE::BSContainer::ForEachResult::kContinue;
 				}
 				const auto base = a_other->GetBaseObject();
@@ -866,6 +872,20 @@ namespace Floaters
 			const auto& s = Settings::Get();
 			if (!a_cell) {
 				return Reject(model, "no cell");
+			}
+			// A persistent reference (many of the Sea of Ghosts floes, the longboats) belongs to its worldspace's
+			// persistent cell, which isn't anywhere: its water and Havok world are those of the loaded cell it lies in.
+			const auto tes = RE::TES::GetSingleton();
+			auto       cellAt = [&](const RE::NiPoint3& a_p) -> RE::TESObjectCELL* {
+                if (a_cell->IsInteriorCell()) {
+                    return a_cell;
+                }
+                const auto c = tes ? tes->GetCell(a_p) : nullptr;
+                return c && c->IsAttached() ? c : nullptr;
+			};
+			const auto home = cellAt(a_ref->GetPosition());
+			if (!home) {
+				return Added::kNotYet;  // the cell it lies in isn't loaded yet
 			}
 
 			const RE::NiPoint3 up = root->world.rotate * RE::NiPoint3(0.0f, 0.0f, 1.0f);
@@ -934,11 +954,12 @@ namespace Floaters
 
 				// the water here: what the game says at this point, or else the cell's own water (a cell that takes its
 				// worldspace's default water height doesn't give one for a point)
-				float water = 0.0f;
-				if (!a_cell->GetWaterHeight(centre, water) || !(water > -1.0e6f && water < 1.0e6f)) {
-					water = a_cell->GetExteriorWaterHeight();
+				const auto here = cellAt(centre) ? cellAt(centre) : home;
+				float      water = 0.0f;
+				if (!here->GetWaterHeight(centre, water) || !(water > -1.0e6f && water < 1.0e6f)) {
+					water = here->GetExteriorWaterHeight();
 					if (!(water > -1.0e6f && water < 1.0e6f)) {
-						why(std::format("no water here, cell {:08X}", a_cell->GetFormID()));
+						why(std::format("no water here, cell {:08X}", here->GetFormID()));
 						continue;
 					}
 				}
@@ -972,7 +993,7 @@ namespace Floaters
 				f.handle = a_ref->GetHandle();
 				f.id = a_ref->GetFormID();
 				f.piece = piece;
-				f.cell = a_cell;
+				f.cell = here;  // for its Havok world
 				f.model = model;
 				f.kind = a_kind;
 				f.refRoot = RE::NiPointer<RE::NiAVObject>(root);
@@ -1021,9 +1042,9 @@ namespace Floaters
 			if (left > 0 && pieces.size() > 1) {
 				firstWhy = std::format("{} of them, the first {}", left, firstWhy);
 			}
-			FindRiders(a_ref, a_cell, added);
+			FindRiders(a_ref, added);
 			for (auto* f : added) {
-				OpenWater(*f, a_ref, a_cell);
+				OpenWater(*f, a_ref);
 			}
 
 			RefEntry entry;

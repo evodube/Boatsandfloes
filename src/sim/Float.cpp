@@ -69,6 +69,7 @@ namespace floatsim
 		_hull.beam = (std::max)(_hull.beam, 0.3);
 		_hull.height = (std::max)(_hull.height, 0.1);
 		_hull.freeboard = (std::max)(_hull.freeboard, 0.05);
+		_hull.draft = (std::max)(_hull.draft, 0.0);
 		_params = a_params;
 
 		const Shape& s = ShapeOf(_hull.kind);
@@ -205,8 +206,8 @@ namespace floatsim
 
 		if (a_swell.height > 0.0 || a_swell.tilt > 0.0) {
 			const double longest = (std::max)(L, B);
-			const double heaveAmp = a_swell.height * std::clamp(2.5 / longest, 0.2, 1.0);
-			const double tiltAmp = a_swell.tilt * std::clamp(3.0 / longest, 0.15, 1.0);
+			const double heaveAmp = a_swell.height * std::clamp(6.0 / longest, 0.2, 1.0);
+			const double tiltAmp = a_swell.tilt * std::clamp(std::pow(6.0 / longest, 1.5), 0.05, 1.0);
 			const double w = 2.0 * kPi;
 			const double ph = a_swell.phase;
 			p.heave += heaveAmp * (0.7 * std::sin(w * a_time / 5.3 + ph) + 0.3 * std::sin(w * a_time / 3.1 + 2.1 * ph));
@@ -218,17 +219,26 @@ namespace floatsim
 		p.roll = SoftLimit(p.roll, _params.maxTilt);
 		p.pitch = SoftLimit(p.pitch, _params.maxTilt);
 
-		// the lowest corner: a boat's gunwale stays above the water, a floe's edge only just goes under
-		const double drop = DropLimit();
-		const double sink = p.heave + std::abs(p.roll) * B * 0.5 + std::abs(p.pitch) * L * 0.5;
-		if (sink > 1e-9) {
-			const double limited = SoftLimit(sink, drop);
-			if (limited < sink) {
-				const double s = limited / sink;
-				p.heave *= s;
-				p.roll *= s;
-				p.pitch *= s;
-			}
+		// How far the tilt alone moves the corners up and down, and how far they may go: the low one down to the drop
+		// limit (a boat's gunwale stays above the water, a floe's edge only just under it), the high one, for ice, no
+		// higher than the floe is deep. The tilt keeps what room the two leave it; the sinking gives way first.
+		const double down = DropLimit();
+		const double up = _params.limitRise ? (std::max)(_hull.draft, 0.03) : 1.0e9;
+		const double room = (std::min)(down, 0.5 * (down + up));
+		const double tilt = std::abs(p.roll) * B * 0.5 + std::abs(p.pitch) * L * 0.5;
+		double       corner = tilt;
+		if (tilt > 1e-9) {
+			corner = SoftLimit(tilt, room);
+			p.roll *= corner / tilt;
+			p.pitch *= corner / tilt;
+		}
+		if (const double sink = p.heave + corner; sink > 1e-9) {
+			p.heave = SoftLimit(sink, down) - corner;
+		}
+		if (_params.limitRise && corner - p.heave > up) {
+			// sink it a little rather than lift the high edge out of the water (the low edge still stays within
+			// `down`: the corner is at most halfway between the two)
+			p.heave = corner - up;
 		}
 
 		// bobbing back up: never more than half its freeboard out of the water

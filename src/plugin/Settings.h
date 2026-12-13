@@ -17,8 +17,8 @@ namespace Settings
 
 		// [Boats]
 		bool  boats = true;
-		float boatStrength = 1.5f;   // what your weight does, times this (1 = as the water would)
-		float boatMaxTilt = 15.0f;   // degrees
+		float boatStrength = 1.0f;   // what your weight does, times this
+		float boatMaxTilt = 12.0f;   // degrees
 		float boatLowSide = 0.65f;   // how much of its height above the water the low gunwale may lose
 		float boatHeaveDamping = 0.3f;
 		float boatRockDamping = 0.12f;
@@ -26,12 +26,12 @@ namespace Settings
 
 		// [Ice]
 		bool  ice = true;
-		float iceStrength = 5.0f;
+		float iceStrength = 1.0f;
 		float iceMaxTilt = 22.0f;    // degrees
-		float iceAwash = 12.0f;      // cm: how far under the water its low edge may go
+		float iceAwash = 30.0f;      // cm: how far under the water its low edge may go
 		float iceHeaveDamping = 0.35f;
 		float iceRockDamping = 0.25f;
-		float iceLanding = 1.5f;
+		float iceLanding = 3.0f;
 
 		// [Weight]
 		float bodyMass = 75.0f;        // kg, a person of normal size (smaller and larger races scale from it)
@@ -43,13 +43,13 @@ namespace Settings
 		bool  swell = true;
 		float swellHeight = 1.2f;   // cm, for a small boat or floe (bigger ones less)
 		float swellTilt = 0.8f;     // degrees, likewise
-		float swellRange = 1500.0f; // game units
+		float swellRange = 1200.0f; // game units
 
 		// [Models]
 		std::vector<std::string> words;     // a model path with one of these words floats...
 		std::vector<std::string> iceWords;  // ...as ice if it also has one of these, otherwise as a boat
 		std::vector<std::string> exclude;   // ...unless it has one of these
-		float                    maxLength = 20.0f;  // m: longer ones are left alone
+		float                    maxLength = 30.0f;  // m: longer ones are left alone
 		float                    minLength = 0.8f;   // m: so are smaller ones
 		float                    maxPlacedTilt = 15.0f;  // degrees: one placed leaning more than this is beached or wrecked
 

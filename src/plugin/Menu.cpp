@@ -38,6 +38,7 @@ namespace Menu
 			{
 				const auto st = Floaters::GetStatus();
 				UI::Text("Floating near you: %d boat%s, %d ice floe%s", st.boats, st.boats == 1 ? "" : "s", st.floes, st.floes == 1 ? "" : "s");
+				Hint("Each slab of a Sea of Ghosts floe field counts as a floe of its own.");
 				if (st.yourMass > 0.0f) {
 					UI::Text("You weigh %.0f kg (%.0f kg of it armour and weapons)", st.yourMass, st.yourGear);
 				} else {
@@ -45,7 +46,8 @@ namespace Menu
 				}
 				if (st.standing) {
 					UI::Text("On %s (%s, %.1f x %.1f m, %.0f cm above the water)", st.on.c_str(), st.kind.c_str(), st.length, st.beam, st.freeboardCm);
-					UI::Text("Sunk %.1f cm, tipped %.1f degrees sideways and %.1f end to end", st.dipCm, std::abs(st.rollDeg), std::abs(st.pitchDeg));
+					UI::Text("Sunk %.1f cm, tipped %.1f and %.1f degrees; %d thing%s riding on it", st.dipCm, std::abs(st.rollDeg), std::abs(st.pitchDeg), st.riders,
+						st.riders == 1 ? "" : "s");
 				} else {
 					UI::TextDisabled("You aren't standing on one.");
 				}
@@ -54,8 +56,8 @@ namespace Menu
 
 			UI::SeparatorText("Boats");
 			Changed(UI::Checkbox("On##boats", &v.boats));
-			Changed(UI::SliderFloat("Strength##boats", &v.boatStrength, 0.0f, 5.0f, "x%.2f"));
-			Hint("What your weight does to a boat. 1: as the water would. Heavier armour always counts for more.");
+			Changed(UI::SliderFloat("Strength##boats", &v.boatStrength, 0.0f, 3.0f, "x%.2f"));
+			Hint("What your weight does to a boat. Heavier armour always counts for more; things lying in a boat move with it.");
 			Changed(UI::SliderFloat("Most it tips##boats", &v.boatMaxTilt, 2.0f, 35.0f, "%.0f degrees"));
 			Changed(UI::SliderFloat("Low side may sink##boats", &v.boatLowSide, 0.1f, 1.0f, "%.2f of its freeboard"));
 			Hint("How far the low gunwale may go down, as a share of its height above the water: below 1 it never ships water.");
@@ -67,10 +69,11 @@ namespace Menu
 
 			UI::SeparatorText("Ice floes");
 			Changed(UI::Checkbox("On##ice", &v.ice));
-			Changed(UI::SliderFloat("Strength##ice", &v.iceStrength, 0.0f, 15.0f, "x%.2f"));
-			Hint("Small floes tip a lot, big ones barely move, whatever this is.");
+			Changed(UI::SliderFloat("Strength##ice", &v.iceStrength, 0.0f, 3.0f, "x%.2f"));
+			Hint("Small slabs tip a lot, big ones barely move, whatever this is.");
 			Changed(UI::SliderFloat("Most it tips##ice", &v.iceMaxTilt, 2.0f, 40.0f, "%.0f degrees"));
-			Changed(UI::SliderFloat("Low edge goes under by##ice", &v.iceAwash, 0.0f, 50.0f, "%.0f cm"));
+			Changed(UI::SliderFloat("Low edge goes under by##ice", &v.iceAwash, 0.0f, 80.0f, "%.0f cm"));
+			Hint("Thin floes (sheets of ice on the water) also never lift an edge higher than they're deep.");
 			Changed(UI::SliderFloat("Landing##ice", &v.iceLanding, 0.0f, 4.0f, "x%.2f"));
 			Hint("How hard jumping onto one tips it.");
 			Changed(UI::SliderFloat("Rocking dies down##ice", &v.iceRockDamping, 0.03f, 1.0f, "%.2f"));
@@ -89,7 +92,7 @@ namespace Menu
 			Changed(UI::Checkbox("Boats and floes rock gently on the water", &v.swell));
 			Changed(UI::SliderFloat("Height", &v.swellHeight, 0.0f, 5.0f, "%.1f cm"));
 			Changed(UI::SliderFloat("Tilt", &v.swellTilt, 0.0f, 3.0f, "%.1f degrees"));
-			Changed(UI::SliderFloat("Range##swell", &v.swellRange, 512.0f, 6000.0f, "%.0f units"));
+			Changed(UI::SliderFloat("Range##swell", &v.swellRange, 512.0f, 4000.0f, "%.0f units"));
 			Hint("For small ones; bigger ones rock less. Further than the range they keep still.");
 
 			UI::Separator();

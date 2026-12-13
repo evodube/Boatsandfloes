@@ -128,13 +128,13 @@ namespace Settings
 		void Clamp(Values& a_v)
 		{
 			a_v.range = std::clamp(a_v.range, 512.0f, 16384.0f);
-			a_v.boatStrength = std::clamp(a_v.boatStrength, 0.0f, 20.0f);
+			a_v.boatStrength = std::clamp(a_v.boatStrength, 0.0f, 5.0f);
 			a_v.boatMaxTilt = std::clamp(a_v.boatMaxTilt, 1.0f, 45.0f);
 			a_v.boatLowSide = std::clamp(a_v.boatLowSide, 0.05f, 1.0f);
 			a_v.boatHeaveDamping = std::clamp(a_v.boatHeaveDamping, 0.02f, 2.0f);
 			a_v.boatRockDamping = std::clamp(a_v.boatRockDamping, 0.02f, 2.0f);
 			a_v.boatLanding = std::clamp(a_v.boatLanding, 0.0f, 5.0f);
-			a_v.iceStrength = std::clamp(a_v.iceStrength, 0.0f, 30.0f);
+			a_v.iceStrength = std::clamp(a_v.iceStrength, 0.0f, 5.0f);
 			a_v.iceMaxTilt = std::clamp(a_v.iceMaxTilt, 1.0f, 45.0f);
 			a_v.iceAwash = std::clamp(a_v.iceAwash, 0.0f, 100.0f);
 			a_v.iceHeaveDamping = std::clamp(a_v.iceHeaveDamping, 0.02f, 2.0f);
@@ -249,18 +249,25 @@ namespace Settings
 
 	floatsim::Params ParamsFor(floatsim::Kind a_kind)
 	{
+		// What Strength 1 means: the push of your weight is this many times what the water alone would give. Skyrim's
+		// rowboat is 9.7 m long and its floe slabs are 4-8 m across and over a metre thick (a 6 m slab weighs 40 tonnes),
+		// so the water alone would barely let them move; these make a 6 m slab tip about 9 degrees under someone in no
+		// armour two metres from its middle, and a rowboat 5 degrees under someone 0.9 m off its middle.
+		constexpr double kBoatBase = 12.0;
+		constexpr double kIceBase = 60.0;
 		constexpr double kDeg = floatsim::kPi / 180.0;
 		const auto&      v = g_v;
 		floatsim::Params p;
 		if (a_kind == floatsim::Kind::kIce) {
-			p.strength = v.iceStrength;
+			p.strength = v.iceStrength * kIceBase;
+			p.limitRise = true;
 			p.maxTilt = v.iceMaxTilt * kDeg;
 			p.awash = v.iceAwash / 100.0;
 			p.heaveDamping = v.iceHeaveDamping;
 			p.rockDamping = v.iceRockDamping;
 			p.landing = v.iceLanding;
 		} else {
-			p.strength = v.boatStrength;
+			p.strength = v.boatStrength * kBoatBase;
 			p.maxTilt = v.boatMaxTilt * kDeg;
 			p.edgeFraction = v.boatLowSide;
 			p.heaveDamping = v.boatHeaveDamping;

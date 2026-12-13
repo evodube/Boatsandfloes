@@ -38,6 +38,7 @@ namespace floatsim
 		double beam{ 1.5 };       // along v
 		double height{ 0.8 };     // bottom to top
 		double freeboard{ 0.4 };  // from the water up to the top, at rest
+		double draft{ 0.4 };      // from the water down to the bottom, at rest
 	};
 
 	// Per kind of hull, from the settings.
@@ -47,6 +48,8 @@ namespace floatsim
 		double maxTilt{ 0.2 };       // radians: roll and pitch ease off towards this
 		double awash{ 0.08 };        // ice: how far under the water its low edge may go (m)
 		double edgeFraction{ 0.65 }; // boats: how much of the freeboard the low gunwale may lose
+		bool   limitRise{ false };   // ice: the high edge lifts no further out of the water than the floe sat in it
+		                             // (a thin floe would show it's a sheet; a thick slab never reaches it)
 		double heaveDamping{ 0.3 };  // fraction of critical damping
 		double rockDamping{ 0.12 };
 		double landing{ 1.5 };       // how hard a landing hits it (times the fall's momentum)
@@ -76,8 +79,8 @@ namespace floatsim
 	// The gentle rocking water gives everything, loaded or not.
 	struct Swell
 	{
-		double height{ 0.0 };  // m, for a hull 2.5 m long or shorter (longer ones less)
-		double tilt{ 0.0 };    // rad, for a hull 3 m long or shorter (longer ones less)
+		double height{ 0.0 };  // m, for a hull 6 m long or shorter (longer ones less)
+		double tilt{ 0.0 };    // rad, likewise
 		double phase{ 0.0 };   // per object, so neighbours don't rock together
 	};
 
@@ -101,7 +104,8 @@ namespace floatsim
 		const Pose& Raw() const { return _pose; }
 
 		// What to show at time a_time: the simulation plus the swell, eased into the limits (the gunwale stays above
-		// the water, an ice floe's low edge only just under it, neither tips further than maxTilt).
+		// the water, an ice floe's low edge only just under it and its high edge no higher than it is deep, neither
+		// tips further than maxTilt).
 		Pose Shown(double a_time, const Swell& a_swell) const;
 
 		// At rest with nobody on it: nothing to simulate until someone steps on again.

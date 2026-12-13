@@ -35,7 +35,7 @@ namespace Floaters
 			return { a_r.x * s, a_r.y * s, a_r.z * s, std::cos(angle * 0.5) };
 		}
 
-		// a then b... as b applied after a: Mul(b, a)
+		// b turned by a (a applied after b)
 		Quat Mul(const Quat& a, const Quat& b)
 		{
 			return {
@@ -78,12 +78,26 @@ namespace Floaters
 			return { f[0], f[1], f[2], f[3] };
 		}
 
+		RE::hkVector4 ToHk(const RE::NiPoint3& a_p) { return RE::hkVector4(a_p.x, a_p.y, a_p.z, 0.0f); }
+
+		RE::hkQuaternion ToHk(const Quat& a_q)
+		{
+			RE::hkQuaternion q;
+			q.vec = RE::hkVector4(static_cast<float>(a_q.x), static_cast<float>(a_q.y), static_cast<float>(a_q.z), static_cast<float>(a_q.w));
+			return q;
+		}
+
 		float Dot(const RE::NiPoint3& a, const RE::NiPoint3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 
 		float FlatDistanceSq(const RE::NiPoint3& a, const RE::NiPoint3& b)
 		{
 			const float dx = a.x - b.x, dy = a.y - b.y;
 			return dx * dx + dy * dy;
+		}
+
+		bool SamePlace(const RE::NiPoint3& a, const RE::NiPoint3& b, float a_tolerance)
+		{
+			return std::abs(a.x - b.x) <= a_tolerance && std::abs(a.y - b.y) <= a_tolerance && std::abs(a.z - b.z) <= a_tolerance;
 		}
 
 		std::string Lower(std::string a_s)
@@ -94,7 +108,7 @@ namespace Floaters
 			return a_s;
 		}
 
-		const char* KindName(Kind a_kind) { return a_kind == Kind::kIce ? "ice floe" : "boat"; }
+		const char* KindName(Kind a_kind) { return a_kind == Kind::kIce ? "ice" : "boat"; }
 
 		bool KindEnabled(Kind a_kind)
 		{
@@ -110,6 +124,16 @@ namespace Floaters
 				}
 			}
 			return {};
+		}
+
+		// Each thing worth saying about a model, said once a session (the Sea of Ghosts would say it hundreds of times).
+		std::unordered_set<std::string> g_said;
+
+		void SayOnce(const std::string& a_key, const std::string& a_text)
+		{
+			if (g_said.insert(a_key).second) {
+				SKSE::log::info("{}", a_text);
+			}
 		}
 
 		// ---------------------------------------------------------------------------------------------------------
@@ -150,13 +174,62 @@ namespace Floaters
 		}
 
 		// ---------------------------------------------------------------------------------------------------------
-		// The floating ones
+		// The floating pieces, and what rides on them
 
 		struct Body
 		{
 			RE::NiPointer<RE::bhkRigidBody> body;
 			RE::NiPoint3                    pos;  // at rest, Havok units
 			Quat                            rot;
+			bool                            loose{ false };  // left to the physics (a bucket, a basket): we carry it along
+			RE::NiPoint3                    lastPos;         // where we last put it (loose bodies)
+			bool                            placed{ false };
+		};
+
+		std::vector<Body> BodiesUnder(RE::NiAVObject* a_node, bool* a_anyLoose = nullptr)
+		{
+			std::vector<Body> bodies;
+			RE::BSVisit::TraverseScenegraphCollision(a_node, [&](RE::bhkNiCollisionObject* a_co) {
+				const auto wo = a_co ? a_co->body.get() : nullptr;
+				const auto rb = wo ? wo->AsBhkRigidBody() : nullptr;
+				const auto hkp = rb ? rb->GetRigidBody() : nullptr;
+				if (!hkp) {
+					return RE::BSVisit::BSVisitControl::kContinue;
+				}
+				const auto type = hkp->motion.type.get();
+				const bool loose = type != MotionType::kFixed && type != MotionType::kKeyframed;
+				if (loose && a_anyLoose) {
+					*a_anyLoose = true;
+				}
+				RE::hkVector4    p;
+				RE::hkQuaternion q;
+				rb->GetPosition(p);
+				rb->GetRotation(q);
+				bodies.push_back({ RE::NiPointer<RE::bhkRigidBody>(rb), ToPoint(p), ToQuat(q), loose });
+				return RE::BSVisit::BSVisitControl::kContinue;
+			});
+			return bodies;
+		}
+
+		// Something resting on or in a floating piece (a net, a bucket, a crate, a sack): it moves with the piece.
+		struct Rider
+		{
+			RE::ObjectRefHandle           handle;
+			RE::FormID                    id{ 0 };
+			RE::NiPointer<RE::NiAVObject> root;
+			RE::NiTransform               restLocal;
+			RE::NiTransform               restWorld;
+			RE::NiPoint3                  refPos;
+			RE::NiPoint3                  refAngle;
+			std::vector<Body>             bodies;
+			bool                          gone{ false };  // picked up, knocked off, moved by the game: no longer ours
+		};
+
+		// A part of the model that stays where it is while the rest moves: the slush or water ring around a floe.
+		struct Fixed
+		{
+			RE::NiPointer<RE::NiAVObject> node;
+			RE::NiTransform               restWorld;
 		};
 
 		struct Hit
@@ -166,22 +239,26 @@ namespace Floaters
 
 		struct Floater
 		{
+			std::uint64_t                 key{ 0 };
 			RE::ObjectRefHandle           handle;
 			RE::FormID                    id{ 0 };
+			int                           piece{ 0 };
 			RE::TESObjectCELL*            cell{ nullptr };
 			std::string                   model;
 			Kind                          kind{ Kind::kBoat };
-			RE::NiPointer<RE::NiAVObject> root;
+			RE::NiPointer<RE::NiAVObject> refRoot;  // the reference's 3D, to know it's still the same
+			RE::NiPointer<RE::NiAVObject> node;     // what moves: the whole model, or one slab of a field of them
 			RE::NiTransform               restLocal;
 			RE::NiTransform               restWorld;
-			RE::NiPoint3                  refPos;    // the reference's own position and angle when it was found: if a
-			RE::NiPoint3                  refAngle;  // script moves it, it's the game's again
+			std::vector<Fixed>            fixed;
 			std::vector<Body>             bodies;
+			std::vector<Rider>            riders;
 			RE::NiPoint3                  pivot;  // where it floats: the middle of its footprint, at the water
-			RE::NiPoint3                  axisU;  // its length and beam, flat
+			RE::NiPoint3                  axisU;  // its two sides, flat
 			RE::NiPoint3                  axisV;
-			float                         radius{ 0.0f };     // half its diagonal (game units)
-			float                         topZ{ 0.0f };       // its top at rest
+			float                         radius{ 0.0f };  // half its diagonal (game units)
+			float                         topZ{ 0.0f };    // its top at rest
+			float                         bottomZ{ 0.0f };
 			floatsim::Floater             sim;
 			floatsim::Pose                shown;
 			double                        phase{ 0.0 };
@@ -189,10 +266,23 @@ namespace Floaters
 			std::vector<Hit>              hits;
 			bool                          moved{ false };
 			bool                          collisionMoved{ false };
-			bool                          announced{ false };
 		};
 
-		std::unordered_map<RE::FormID, Floater> g_floaters;
+		struct RefEntry
+		{
+			RE::ObjectRefHandle        handle;
+			RE::NiPointer<RE::NiAVObject> root;
+			RE::NiPoint3               refPos;
+			RE::NiPoint3               refAngle;
+			Kind                       kind{ Kind::kBoat };
+			std::vector<std::uint64_t> pieces;
+		};
+
+		std::unordered_map<std::uint64_t, Floater>              g_floaters;
+		std::unordered_map<RE::FormID, RefEntry>                g_refs;       // the references they belong to
+		std::unordered_map<const RE::hkpRigidBody*, std::uint64_t> g_bodyOwner;  // collision body: the piece it is or rides on
+
+		std::uint64_t KeyOf(RE::FormID a_id, int a_piece) { return (static_cast<std::uint64_t>(a_id) << 16) | static_cast<std::uint64_t>(a_piece & 0xFFFF); }
 
 		// Candidates found in the loaded cells. A cell is looked through again when its number of references changes.
 		struct Candidate
@@ -212,29 +302,30 @@ namespace Floaters
 		// The people near them.
 		struct Track
 		{
-			float      prevZ{ 0.0f };
-			bool       havePrev{ false };
-			bool       airborne{ false };
-			float      fall{ 0.0f };       // fastest fall (m/s) of the jump in progress
-			float      lastFall{ 0.0f };   // ...and of the last one, kept a moment after touching down
-			double     touchdown{ -100.0 };
-			RE::FormID on{ 0 };
-			double     since{ 0.0 };        // when they got on it
-			double     lastOn{ -100.0 };    // when they were last on it
-			bool       landed{ false };    // got onto this one by landing on it
-			float      mass{ 0.0f };
-			float      gear{ 0.0f };
-			float      height{ 1.0f };     // how high their weight sits above their feet (m)
-			double     weighed{ -100.0 };
-			double     seen{ 0.0 };
+			float         prevZ{ 0.0f };
+			bool          havePrev{ false };
+			bool          airborne{ false };
+			float         fall{ 0.0f };      // fastest fall (m/s) of the jump in progress
+			float         lastFall{ 0.0f };  // ...and of the last one, kept a moment after touching down
+			double        touchdown{ -100.0 };
+			std::uint64_t on{ 0 };
+			double        since{ 0.0 };      // when they got on it
+			double        lastOn{ -100.0 };  // when they were last on it
+			bool          landed{ false };   // got onto this one by landing on it
+			float         mass{ 0.0f };
+			float         gear{ 0.0f };
+			float         height{ 1.0f };    // how high their weight sits above their feet (m)
+			double        weighed{ -100.0 };
+			double        seen{ 0.0 };
 		};
 		std::unordered_map<RE::FormID, Track> g_tracks;
 
-		double     g_time = 0.0;
-		double     g_nextScan = 0.0;
-		double     g_nextRegister = 0.0;
-		double     g_nextStatus = 0.0;
-		RE::FormID g_playerOn = 0;
+		double        g_time = 0.0;
+		double        g_nextScan = 0.0;
+		double        g_nextRegister = 0.0;
+		double        g_nextStatus = 0.0;
+		std::uint64_t g_playerOn = 0;
+		std::uint32_t g_frame = 0;
 
 		std::mutex g_statusLock;
 		Status     g_status;
@@ -249,8 +340,8 @@ namespace Floaters
 			a_node->Update(ctx);
 		}
 
-		// the node's local transform for a world transform, under its parent
-		void SetWorld(RE::NiAVObject* a_node, const RE::NiTransform& a_world, float a_localScale)
+		// sets the node's local transform so it ends up at a_world under its parent (without updating it)
+		void SetLocalFor(RE::NiAVObject* a_node, const RE::NiTransform& a_world)
 		{
 			if (const auto parent = a_node->parent) {
 				const auto&         pw = parent->world;
@@ -258,12 +349,33 @@ namespace Floaters
 				const float         ps = pw.scale != 0.0f ? pw.scale : 1.0f;
 				a_node->local.rotate = inv * a_world.rotate;
 				a_node->local.translate = (inv * (a_world.translate - pw.translate)) * (1.0f / ps);
+				a_node->local.scale = a_world.scale / ps;
 			} else {
-				a_node->local.rotate = a_world.rotate;
-				a_node->local.translate = a_world.translate;
+				a_node->local = a_world;
 			}
-			a_node->local.scale = a_localScale;
-			UpdateNode(a_node);
+		}
+
+		void MoveBody(Body& a_b, const RE::NiMatrix3& a_R, const Quat& a_q, const RE::NiPoint3& a_P, const RE::NiPoint3& a_T)
+		{
+			const RE::NiPoint3 p = a_R * (a_b.pos - a_P) + a_P + a_T;
+			auto               hp = ToHk(p);
+			auto               hq = ToHk(Mul(a_q, a_b.rot));
+			a_b.body->SetPositionAndRotation(hp, hq);
+			if (a_b.loose) {
+				const RE::hkVector4 zero(0.0f, 0.0f, 0.0f, 0.0f);
+				a_b.body->SetLinearVelocity(zero);
+				a_b.body->SetAngularVelocity(zero);
+				a_b.lastPos = p;
+				a_b.placed = true;
+			}
+		}
+
+		void RestoreBody(Body& a_b)
+		{
+			auto hp = ToHk(a_b.pos);
+			auto hq = ToHk(a_b.rot);
+			a_b.body->SetPositionAndRotation(hp, hq);
+			a_b.placed = false;
 		}
 
 		RE::bhkWorld* WorldOf(const Floater& a_f) { return a_f.cell ? a_f.cell->GetbhkWorld() : nullptr; }
@@ -273,10 +385,14 @@ namespace Floaters
 			if (const auto world = WorldOf(a_f)) {
 				RE::BSWriteLockGuard lock(world->worldLock);
 				for (auto& b : a_f.bodies) {
-					RE::hkVector4    p(b.pos.x, b.pos.y, b.pos.z, 0.0f);
-					RE::hkQuaternion q;
-					q.vec = RE::hkVector4(static_cast<float>(b.rot.x), static_cast<float>(b.rot.y), static_cast<float>(b.rot.z), static_cast<float>(b.rot.w));
-					b.body->SetPositionAndRotation(p, q);
+					RestoreBody(b);
+				}
+				for (auto& r : a_f.riders) {
+					if (!r.gone) {
+						for (auto& b : r.bodies) {
+							RestoreBody(b);
+						}
+					}
 				}
 			}
 			a_f.collisionMoved = false;
@@ -284,15 +400,40 @@ namespace Floaters
 
 		void Restore(Floater& a_f)
 		{
-			a_f.root->local = a_f.restLocal;
-			UpdateNode(a_f.root.get());
-			if (a_f.collisionMoved) {
-				RestoreBodies(a_f);
+			a_f.node->local = a_f.restLocal;
+			UpdateNode(a_f.node.get());
+			for (auto& fx : a_f.fixed) {
+				SetLocalFor(fx.node.get(), fx.restWorld);
+				UpdateNode(fx.node.get());
 			}
+			for (auto& r : a_f.riders) {
+				if (!r.gone) {
+					r.root->local = r.restLocal;
+					UpdateNode(r.root.get());
+				}
+			}
+			RestoreBodies(a_f);  // loose riders were carried along whatever the collision did
 			a_f.moved = false;
+			a_f.shown = {};
 		}
 
-		// Turns and lowers the model, and (when someone may touch it) its collision, around where it floats.
+		// A loose rider (left to the physics) that something else moved since we last put it: it's no longer ours.
+		bool Disturbed(const Rider& a_r)
+		{
+			for (const auto& b : a_r.bodies) {
+				if (b.loose && b.placed) {
+					RE::hkVector4 p;
+					b.body->GetPosition(p);
+					const RE::NiPoint3 now = ToPoint(p);
+					if (!SamePlace(now, b.lastPos, 0.08f)) {  // 0.08 Havok units: about 6 cm
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		// Turns and lowers the piece, its riders, and (when someone may touch it) their collision, around where it floats.
 		void Apply(Floater& a_f, const floatsim::Pose& a_pose, bool a_collide)
 		{
 			// roll lowers the +v side: a turn about u by -roll; pitch lowers the +u end: a turn about v by +pitch
@@ -300,36 +441,71 @@ namespace Floaters
 			const Quat          q = FromRotationVector(turn);
 			const RE::NiMatrix3 R = ToMatrix(q);
 			const RE::NiPoint3  drop{ 0.0f, 0.0f, static_cast<float>(-a_pose.heave * kUnits) };
+			auto                moved = [&](const RE::NiTransform& a_rest) {
+                RE::NiTransform w = a_rest;
+                w.rotate = R * a_rest.rotate;
+                w.translate = R * (a_rest.translate - a_f.pivot) + a_f.pivot + drop;
+                return w;
+			};
 
-			RE::NiTransform world = a_f.restWorld;
-			world.rotate = R * a_f.restWorld.rotate;
-			world.translate = R * (a_f.restWorld.translate - a_f.pivot) + a_f.pivot + drop;
-			SetWorld(a_f.root.get(), world, a_f.restLocal.scale);
+			SetLocalFor(a_f.node.get(), moved(a_f.restWorld));
+			a_f.node->local.scale = a_f.restLocal.scale;
+			UpdateNode(a_f.node.get());
+			for (auto& fx : a_f.fixed) {  // the slush stays on the water
+				SetLocalFor(fx.node.get(), fx.restWorld);
+				UpdateNode(fx.node.get());
+			}
+			for (auto& r : a_f.riders) {
+				if (!r.gone) {
+					if (Disturbed(r)) {
+						r.gone = true;  // knocked or grabbed: the physics has it now
+						continue;
+					}
+					SetLocalFor(r.root.get(), moved(r.restWorld));
+					r.root->local.scale = r.restLocal.scale;
+					UpdateNode(r.root.get());
+				}
+			}
 			a_f.moved = true;
 
-			if (!a_collide) {
-				if (a_f.collisionMoved) {
-					RestoreBodies(a_f);
-				}
-				return;
+			bool looseRiders = false;
+			for (const auto& r : a_f.riders) {
+				looseRiders |= !r.gone && std::any_of(r.bodies.begin(), r.bodies.end(), [](const Body& b) { return b.loose; });
 			}
-			const auto world3D = WorldOf(a_f);
-			if (!world3D) {
+			if (!a_collide && !a_f.collisionMoved && !looseRiders) {
+				return;  // only the model rocks out here: no need to touch the physics
+			}
+			const auto world = WorldOf(a_f);
+			if (!world) {
 				return;
 			}
 			const float        ws = RE::bhkWorld::GetWorldScale();
 			const RE::NiPoint3 P = a_f.pivot * ws;
 			const RE::NiPoint3 T = drop * ws;
-			RE::BSWriteLockGuard lock(world3D->worldLock);
-			for (auto& b : a_f.bodies) {
-				const RE::NiPoint3 p = R * (b.pos - P) + P + T;
-				const Quat         r = Mul(q, b.rot);
-				RE::hkVector4      hp(p.x, p.y, p.z, 0.0f);
-				RE::hkQuaternion   hq;
-				hq.vec = RE::hkVector4(static_cast<float>(r.x), static_cast<float>(r.y), static_cast<float>(r.z), static_cast<float>(r.w));
-				b.body->SetPositionAndRotation(hp, hq);
+			RE::BSWriteLockGuard lock(world->worldLock);
+			if (a_collide) {
+				for (auto& b : a_f.bodies) {
+					MoveBody(b, R, q, P, T);
+				}
+			} else if (a_f.collisionMoved) {
+				for (auto& b : a_f.bodies) {
+					RestoreBody(b);
+				}
 			}
-			a_f.collisionMoved = true;
+			for (auto& r : a_f.riders) {
+				if (r.gone) {
+					continue;
+				}
+				for (auto& b : r.bodies) {
+					// a loose body drives its own model, so it always goes along; fixed ones only when they may be touched
+					if (a_collide || b.loose) {
+						MoveBody(b, R, q, P, T);
+					} else if (a_f.collisionMoved) {
+						RestoreBody(b);
+					}
+				}
+			}
+			a_f.collisionMoved = a_collide;
 		}
 
 		// ---------------------------------------------------------------------------------------------------------
@@ -380,12 +556,130 @@ namespace Floaters
 			kNever,   // it doesn't float
 		};
 
-		Added Reject(RE::TESObjectREFR* a_ref, const std::string& a_model, std::string_view a_why)
+		Added Reject(const std::string& a_model, const std::string& a_why)
 		{
-			if (Settings::Get().debugLog) {
-				SKSE::log::info("Not floating: {:08X} {} ({})", a_ref->GetFormID(), a_model, a_why);
-			}
+			SayOnce(a_model + "|" + a_why, std::format("Not floating: {} ({})", a_model, a_why));
 			return Added::kNever;
+		}
+
+		// The pieces of a model that float on their own: the whole model when its root has the collision; otherwise
+		// each child of the root with collision of its own (a field of ice slabs, split into one piece per slab).
+		std::vector<RE::NiAVObject*> PiecesOf(RE::NiAVObject* a_root)
+		{
+			std::vector<RE::NiAVObject*> pieces;
+			if (a_root->GetCollisionObject()) {
+				return { a_root };
+			}
+			if (const auto node = a_root->AsNode()) {
+				for (auto& child : node->GetChildren()) {
+					if (child && child->GetCollisionObject()) {
+						pieces.push_back(child.get());
+					}
+				}
+			}
+			if (pieces.empty()) {
+				pieces.push_back(a_root);
+			}
+			return pieces;
+		}
+
+		// The box a piece's collision fills, in a frame of its own (origin, u, v, up); in Havok units.
+		bool CollisionBox(const std::vector<Body>& a_bodies, const RE::NiPoint3& a_originHk, const RE::NiPoint3& a_u, const RE::NiPoint3& a_v,
+			RE::NiPoint3& a_lo, RE::NiPoint3& a_hi)
+		{
+			const RE::NiPoint3 up{ 0.0f, 0.0f, 1.0f };
+			bool               any = false;
+			for (const auto& b : a_bodies) {
+				const auto hkp = b.body->GetRigidBody();
+				const auto shape = hkp ? hkp->GetShape() : nullptr;
+				if (!shape) {
+					continue;
+				}
+				// the body's own Havok transform (what its shape hangs off, any offset from its model included), seen from
+				// the frame
+				const auto&        bt = hkp->motion.motionState.transform;
+				RE::hkTransform    t;
+				const RE::NiPoint3 c0 = ToPoint(bt.rotation.col0), c1 = ToPoint(bt.rotation.col1), c2 = ToPoint(bt.rotation.col2);
+				const RE::NiPoint3 d = ToPoint(bt.translation) - a_originHk;
+				t.rotation.col0 = RE::hkVector4(Dot(c0, a_u), Dot(c0, a_v), Dot(c0, up), 0.0f);
+				t.rotation.col1 = RE::hkVector4(Dot(c1, a_u), Dot(c1, a_v), Dot(c1, up), 0.0f);
+				t.rotation.col2 = RE::hkVector4(Dot(c2, a_u), Dot(c2, a_v), Dot(c2, up), 0.0f);
+				t.translation = RE::hkVector4(Dot(d, a_u), Dot(d, a_v), Dot(d, up), 0.0f);
+				RE::hkAabb box;
+				shape->GetAabbImpl(t, 0.0f, box);
+				const RE::NiPoint3 lo = ToPoint(box.min), hi = ToPoint(box.max);
+				if (!(hi.x >= lo.x && hi.y >= lo.y && hi.z >= lo.z) || std::abs(lo.x) > 1e4f || std::abs(hi.x) > 1e4f) {
+					continue;
+				}
+				if (!any) {
+					a_lo = lo;
+					a_hi = hi;
+					any = true;
+				} else {
+					a_lo = { (std::min)(a_lo.x, lo.x), (std::min)(a_lo.y, lo.y), (std::min)(a_lo.z, lo.z) };
+					a_hi = { (std::max)(a_hi.x, hi.x), (std::max)(a_hi.y, hi.y), (std::max)(a_hi.z, hi.z) };
+				}
+			}
+			return any;
+		}
+
+		// Things lying in or on the pieces (in the same cell): they ride along. Never people (they're weight), doors,
+		// other boats or floes, or anything bigger than the piece it would ride on.
+		void FindRiders(RE::TESObjectREFR* a_ref, RE::TESObjectCELL* a_cell, std::vector<Floater*>& a_pieces)
+		{
+			if (!a_cell || a_pieces.empty()) {
+				return;
+			}
+			const auto  root = a_ref->Get3D();
+			const float reach = (root ? root->worldBound.radius : 0.0f) + 200.0f;
+			std::unordered_set<RE::FormID> taken;
+			for (auto& [key, f] : g_floaters) {
+				for (const auto& r : f.riders) {
+					taken.insert(r.id);
+				}
+			}
+			a_cell->ForEachReferenceInRange(root ? root->worldBound.center : a_ref->GetPosition(), reach, [&](RE::TESObjectREFR* a_other) {
+				if (!a_other || a_other == a_ref || a_other->IsDisabled() || a_other->IsDeleted() || a_other->IsActor() || taken.contains(a_other->GetFormID())) {
+					return RE::BSContainer::ForEachResult::kContinue;
+				}
+				const auto base = a_other->GetBaseObject();
+				const auto other3D = a_other->Get3D();
+				if (!base || !other3D || base->Is(RE::FormType::Door) || Classify(base)) {
+					return RE::BSContainer::ForEachResult::kContinue;
+				}
+				const RE::NiPoint3 at = a_other->GetPosition();
+				for (auto* f : a_pieces) {
+					const auto&        hull = f->sim.GetHull();
+					const RE::NiPoint3 d = at - f->pivot;
+					const float        u = Dot(d, f->axisU), v = Dot(d, f->axisV);
+					const float        halfL = 0.5f * static_cast<float>(hull.length) * kUnits, halfB = 0.5f * static_cast<float>(hull.beam) * kUnits;
+					if (std::abs(u) > halfL + 10.0f || std::abs(v) > halfB + 10.0f || at.z < f->bottomZ - 20.0f || at.z > f->topZ + 150.0f ||
+						other3D->worldBound.radius > (std::max)(halfL, halfB)) {
+						continue;
+					}
+					Rider r;
+					r.handle = a_other->GetHandle();
+					r.id = a_other->GetFormID();
+					r.root = RE::NiPointer<RE::NiAVObject>(other3D);
+					r.restLocal = other3D->local;
+					r.restWorld = other3D->world;
+					r.refPos = at;
+					r.refAngle = a_other->GetAngle();
+					r.bodies = BodiesUnder(other3D);
+					for (const auto& b : r.bodies) {
+						if (const auto hkp = b.body->GetRigidBody()) {
+							g_bodyOwner[hkp] = f->key;  // standing on a crate in the boat is standing in the boat
+						}
+					}
+					if (Settings::Get().debugLog) {
+						SKSE::log::info("  {:08X} rides on {} piece {}: {:08X} {}", f->id, f->model, f->piece, r.id, ModelOf(base));
+					}
+					f->riders.push_back(std::move(r));
+					taken.insert(a_other->GetFormID());
+					break;
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
 		}
 
 		Added TryAdd(RE::TESObjectREFR* a_ref, Kind a_kind, RE::TESObjectCELL* a_cell)
@@ -394,121 +688,181 @@ namespace Floaters
 			if (!root) {
 				return Added::kNotYet;
 			}
-			const auto  base = a_ref->GetBaseObject();
-			const auto  model = ModelOf(base);
+			const auto  model = ModelOf(a_ref->GetBaseObject());
 			const auto& s = Settings::Get();
-
-			const auto&        bd = base->boundData;
-			const RE::NiPoint3 mn{ static_cast<float>(bd.boundMin.x), static_cast<float>(bd.boundMin.y), static_cast<float>(bd.boundMin.z) };
-			const RE::NiPoint3 mx{ static_cast<float>(bd.boundMax.x), static_cast<float>(bd.boundMax.y), static_cast<float>(bd.boundMax.z) };
-			const RE::NiPoint3 ext = mx - mn;
-			if (ext.x <= 0.0f || ext.y <= 0.0f || ext.z <= 0.0f) {
-				return Reject(a_ref, model, "no bounds");
+			if (!a_cell) {
+				return Reject(model, "no cell");
 			}
 
-			const auto&        W = root->world;
-			const float        scale = W.scale > 0.0f ? W.scale : 1.0f;
-			const RE::NiPoint3 up = W.rotate * RE::NiPoint3(0.0f, 0.0f, 1.0f);
+			const RE::NiPoint3 up = root->world.rotate * RE::NiPoint3(0.0f, 0.0f, 1.0f);
 			if (up.z < std::cos(s.maxPlacedTilt * static_cast<float>(kDeg))) {
-				return Reject(a_ref, model, "placed leaning or upside down");
-			}
-			RE::NiPoint3 axisU = W.rotate * RE::NiPoint3(1.0f, 0.0f, 0.0f);
-			axisU.z = 0.0f;
-			const float ul = std::sqrt(axisU.x * axisU.x + axisU.y * axisU.y);
-			if (ul < 1e-3f) {
-				return Reject(a_ref, model, "no length");
-			}
-			axisU = axisU * (1.0f / ul);
-			const RE::NiPoint3 axisV{ -axisU.y, axisU.x, 0.0f };
-
-			const double L = ext.x * scale / kUnits;
-			const double B = ext.y * scale / kUnits;
-			const double H = ext.z * scale / kUnits;
-			if ((std::max)(L, B) > s.maxLength) {
-				return Reject(a_ref, model, std::format("{:.1f} m long, longer than MaxLength", (std::max)(L, B)));
-			}
-			if ((std::min)(L, B) < s.minLength) {
-				return Reject(a_ref, model, std::format("{:.1f} m wide, narrower than MinLength", (std::min)(L, B)));
+				return Reject(model, "placed leaning or upside down: beached or wrecked");
 			}
 
-			const RE::NiPoint3 centre = W.translate + W.rotate * ((mn + mx) * (0.5f * scale));
-			const float        halfH = ext.z * scale * 0.5f * up.z;
-			const float        bottom = centre.z - halfH;
-			const float        top = centre.z + halfH;
+			const float           ws = RE::bhkWorld::GetWorldScale();
+			const float           toUnits = 1.0f / ws;  // Havok units to game units
+			std::vector<Floater*> added;
+			std::string           firstWhy;
+			int                   left = 0;  // pieces that don't float
+			const auto            pieces = PiecesOf(root);
+			int                   index = 0;
+			for (auto* node : pieces) {
+				const int piece = index++;
+				auto      why = [&](std::string a_why) {
+                    ++left;
+                    if (firstWhy.empty()) {
+                        firstWhy = std::move(a_why);
+                    }
+				};
 
-			float water = 0.0f;
-			if (!a_cell || !a_cell->GetWaterHeight(centre, water) || !(water > -1.0e6f && water < 1.0e6f)) {
-				return Reject(a_ref, model, "no water here");
-			}
-			if (water <= bottom + 1.0f) {
-				return Reject(a_ref, model, "above the water");
-			}
-			if (water >= top - 1.0f) {
-				return Reject(a_ref, model, "under the water");
-			}
-			// resting on the ground (a beached boat, a floe frozen onto the shore)
-			if (const auto tes = RE::TES::GetSingleton()) {
-				for (const auto [fu, fv] : { std::pair{ 0.0f, 0.0f }, std::pair{ 0.4f, 0.4f }, std::pair{ 0.4f, -0.4f }, std::pair{ -0.4f, 0.4f }, std::pair{ -0.4f, -0.4f } }) {
-					const RE::NiPoint3 p = centre + axisU * (fu * ext.x * scale) + axisV * (fv * ext.y * scale);
-					if (float land = 0.0f; tes->GetLandHeight(p, land) && land > bottom + 8.0f) {
-						return Reject(a_ref, model, "resting on the ground");
+				bool loose = false;
+				auto bodies = BodiesUnder(node, &loose);
+				if (loose) {
+					why("has loose physics parts");
+					continue;
+				}
+				if (bodies.empty()) {
+					why("no collision");
+					continue;
+				}
+
+				// its own flat frame, and the box its collision fills in it: that's what you stand on (the bounds would
+				// count the slush ring round a floe, which is much bigger)
+				RE::NiPoint3 axisU = node->world.rotate * RE::NiPoint3(1.0f, 0.0f, 0.0f);
+				axisU.z = 0.0f;
+				const float ul = std::sqrt(axisU.x * axisU.x + axisU.y * axisU.y);
+				if (ul < 1e-3f) {
+					why("no length");
+					continue;
+				}
+				axisU = axisU * (1.0f / ul);
+				const RE::NiPoint3 axisV{ -axisU.y, axisU.x, 0.0f };
+				const RE::NiPoint3 origin = node->world.translate;
+				RE::NiPoint3       lo, hi;
+				if (!CollisionBox(bodies, origin * ws, axisU, axisV, lo, hi)) {
+					why("no collision shape");
+					continue;
+				}
+				const double L = (hi.x - lo.x) * toUnits / kUnits;
+				const double B = (hi.y - lo.y) * toUnits / kUnits;
+				const double H = (hi.z - lo.z) * toUnits / kUnits;
+				if ((std::max)(L, B) > s.maxLength) {
+					why(std::format("{:.1f} m long, longer than MaxLength", (std::max)(L, B)));
+					continue;
+				}
+				if ((std::min)(L, B) < s.minLength) {
+					why(std::format("{:.1f} m wide, narrower than MinLength", (std::min)(L, B)));
+					continue;
+				}
+				const RE::NiPoint3 centre = origin + axisU * (0.5f * (lo.x + hi.x) * toUnits) + axisV * (0.5f * (lo.y + hi.y) * toUnits);
+				const float        bottom = origin.z + lo.z * toUnits;
+				const float        top = origin.z + hi.z * toUnits;
+
+				float water = 0.0f;
+				if (!a_cell->GetWaterHeight(centre, water) || !(water > -1.0e6f && water < 1.0e6f)) {
+					why("no water here");
+					continue;
+				}
+				if (bottom > water + 10.0f) {
+					why("above the water");
+					continue;
+				}
+				if (top < water + 1.0f) {
+					why("under the water");
+					continue;
+				}
+				// resting on the ground (a beached boat, a floe frozen onto the shore)
+				bool grounded = false;
+				if (const auto tes = RE::TES::GetSingleton()) {
+					const float halfU = 0.4f * (hi.x - lo.x) * toUnits, halfV = 0.4f * (hi.y - lo.y) * toUnits;
+					for (const auto [fu, fv] : { std::pair{ 0.0f, 0.0f }, std::pair{ 1.0f, 1.0f }, std::pair{ 1.0f, -1.0f }, std::pair{ -1.0f, 1.0f }, std::pair{ -1.0f, -1.0f } }) {
+						const RE::NiPoint3 p = centre + axisU * (fu * halfU) + axisV * (fv * halfV);
+						if (float land = 0.0f; tes->GetLandHeight(p, land) && land > bottom + 8.0f) {
+							grounded = true;
+							break;
+						}
 					}
 				}
-			}
-
-			std::vector<Body> bodies;
-			bool              loose = false;
-			RE::BSVisit::TraverseScenegraphCollision(root, [&](RE::bhkNiCollisionObject* a_co) {
-				const auto wo = a_co ? a_co->body.get() : nullptr;
-				const auto rb = wo ? wo->AsBhkRigidBody() : nullptr;
-				const auto hkp = rb ? rb->GetRigidBody() : nullptr;
-				if (!hkp) {
-					return RE::BSVisit::BSVisitControl::kContinue;
+				if (grounded) {
+					why("resting on the ground");
+					continue;
 				}
-				const auto type = hkp->motion.type.get();
-				if (type != MotionType::kFixed && type != MotionType::kKeyframed) {
-					loose = true;  // part of it is left to the physics: not ours to move
-					return RE::BSVisit::BSVisitControl::kStop;
+
+				Floater f;
+				f.key = KeyOf(a_ref->GetFormID(), piece);
+				f.handle = a_ref->GetHandle();
+				f.id = a_ref->GetFormID();
+				f.piece = piece;
+				f.cell = a_cell;
+				f.model = model;
+				f.kind = a_kind;
+				f.refRoot = RE::NiPointer<RE::NiAVObject>(root);
+				f.node = RE::NiPointer<RE::NiAVObject>(node);
+				f.restLocal = node->local;
+				f.restWorld = node->world;
+				f.bodies = std::move(bodies);
+				f.pivot = { centre.x, centre.y, water };
+				f.axisU = axisU;
+				f.axisV = axisV;
+				f.radius = 0.5f * std::sqrt((hi.x - lo.x) * (hi.x - lo.x) + (hi.y - lo.y) * (hi.y - lo.y)) * toUnits;
+				f.topZ = top;
+				f.bottomZ = bottom;
+				f.sim.Setup({ a_kind, L, B, H, (top - water) / kUnits, (water - bottom) / kUnits }, Settings::ParamsFor(a_kind));
+				f.phase = static_cast<double>(((f.id + 7919u * static_cast<std::uint32_t>(piece)) * 2654435761u) % 10000u) / 10000.0 * 2.0 * floatsim::kPi;
+
+				// the whole model moves: the see-through parts lying on the water (a floe's slush ring) stay put
+				if (node == root) {
+					RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* a_geo) {
+						const auto alpha = a_geo ? a_geo->GetGeometryRuntimeData().alphaProperty.get() : nullptr;
+						if (alpha && (alpha->GetAlphaBlending() || alpha->GetAlphaTesting()) && std::abs(a_geo->worldBound.center.z - water) < 20.0f &&
+							a_geo->worldBound.radius > 0.4f * f.radius) {
+							f.fixed.push_back({ RE::NiPointer<RE::NiAVObject>(a_geo), a_geo->world });
+						}
+						return RE::BSVisit::BSVisitControl::kContinue;
+					});
 				}
-				RE::hkVector4    p;
-				RE::hkQuaternion q;
-				rb->GetPosition(p);
-				rb->GetRotation(q);
-				bodies.push_back({ RE::NiPointer<RE::bhkRigidBody>(rb), ToPoint(p), ToQuat(q) });
-				return RE::BSVisit::BSVisitControl::kContinue;
-			});
-			if (loose) {
-				return Reject(a_ref, model, "has loose physics parts");
-			}
-			if (bodies.empty()) {
-				return Reject(a_ref, model, "no collision");
+
+				for (const auto& b : f.bodies) {
+					if (const auto hkp = b.body->GetRigidBody()) {
+						g_bodyOwner[hkp] = f.key;
+					}
+				}
+				if (s.debugLog) {
+					SKSE::log::info("Floating: {:08X} {} piece {} ({}, {:.1f} x {:.1f} m, {:.1f} m deep, {:.0f} cm out of the water, hull {:.0f} kg, {} collision bodies, {} parts kept on the water)",
+						f.id, model, piece, KindName(a_kind), L, B, H, (top - water) / kUnits * 100.0f, f.sim.HullMass(), f.bodies.size(), f.fixed.size());
+				}
+				auto [it, ok] = g_floaters.emplace(f.key, std::move(f));
+				added.push_back(&it->second);
 			}
 
-			Floater f;
-			f.handle = a_ref->GetHandle();
-			f.id = a_ref->GetFormID();
-			f.cell = a_cell;
-			f.model = model;
-			f.kind = a_kind;
-			f.root = RE::NiPointer<RE::NiAVObject>(root);
-			f.restLocal = root->local;
-			f.restWorld = root->world;
-			f.refPos = a_ref->GetPosition();
-			f.refAngle = a_ref->GetAngle();
-			f.bodies = std::move(bodies);
-			f.pivot = { centre.x, centre.y, water };
-			f.axisU = axisU;
-			f.axisV = axisV;
-			f.radius = 0.5f * std::sqrt(ext.x * ext.x + ext.y * ext.y) * scale;
-			f.topZ = top;
-			f.sim.Setup({ a_kind, L, B, H, (top - water) / kUnits }, Settings::ParamsFor(a_kind));
-			f.phase = static_cast<double>((f.id * 2654435761u) % 10000u) / 10000.0 * 2.0 * floatsim::kPi;
-
-			if (s.debugLog) {
-				SKSE::log::info("Floating: {:08X} {} ({}, {:.1f} x {:.1f} m, {:.1f} m tall, {:.0f} cm above the water, hull {:.0f} kg, {} collision bodies)",
-					f.id, model, KindName(a_kind), L, B, H, (top - water) / kUnits * 100.0f, f.sim.HullMass(), f.bodies.size());
+			if (added.empty()) {
+				return Reject(model, firstWhy.empty() ? "nothing to float" : firstWhy);
 			}
-			g_floaters.emplace(f.id, std::move(f));
+			if (left > 0 && pieces.size() > 1) {
+				firstWhy = std::format("{} of them, the first {}", left, firstWhy);
+			}
+			FindRiders(a_ref, a_cell, added);
+
+			RefEntry entry;
+			entry.handle = a_ref->GetHandle();
+			entry.root = RE::NiPointer<RE::NiAVObject>(root);
+			entry.refPos = a_ref->GetPosition();
+			entry.refAngle = a_ref->GetAngle();
+			entry.kind = a_kind;
+			int riders = 0;
+			for (auto* f : added) {
+				entry.pieces.push_back(f->key);
+				riders += static_cast<int>(f->riders.size());
+			}
+			g_refs[a_ref->GetFormID()] = std::move(entry);
+
+			const auto& first = added.front()->sim.GetHull();
+			SayOnce(model, pieces.size() > 1 ?
+			                   std::format("Floating: {} ({}, {} of its {} pieces, the first {:.1f} x {:.1f} m){}", model, KindName(a_kind), added.size(), pieces.size(),
+								   first.length, first.beam, firstWhy.empty() ? "" : std::format("; not {}", firstWhy)) :
+			                   std::format("Floating: {} ({}, {:.1f} x {:.1f} m, {:.1f} m deep, {:.0f} cm out of the water, hull {:.0f} kg){}", model, KindName(a_kind),
+								   first.length, first.beam, first.height, first.freeboard * 100.0, added.front()->sim.HullMass(),
+								   riders ? std::format(", {} things riding in it", riders) : ""));
 			return Added::kYes;
 		}
 
@@ -518,7 +872,7 @@ namespace Floaters
 			const float range2 = s.range * s.range;
 			for (auto& [cell, entry] : g_cells) {
 				for (auto& c : entry.candidates) {
-					if (c.rejected || !KindEnabled(c.kind) || g_floaters.contains(c.id)) {
+					if (c.rejected || !KindEnabled(c.kind) || g_refs.contains(c.id)) {
 						continue;
 					}
 					const auto ref = c.handle.get();
@@ -530,39 +884,71 @@ namespace Floaters
 					}
 				}
 			}
-			for (auto& [id, f] : g_floaters) {
+			for (auto& [key, f] : g_floaters) {
 				f.sim.SetParams(Settings::ParamsFor(f.kind));  // the settings page changes them live
 			}
 		}
 
-		bool SamePlace(const RE::NiPoint3& a, const RE::NiPoint3& b, float a_tolerance) { return std::abs(a.x - b.x) <= a_tolerance && std::abs(a.y - b.y) <= a_tolerance && std::abs(a.z - b.z) <= a_tolerance; }
+		void Forget(std::uint64_t a_key)
+		{
+			const auto it = g_floaters.find(a_key);
+			if (it == g_floaters.end()) {
+				return;
+			}
+			std::erase_if(g_bodyOwner, [&](const auto& a_e) { return a_e.second == a_key; });
+			g_floaters.erase(it);
+		}
 
 		// lets go of the ones that have gone, been moved by the game, been turned off, or that you've left behind
 		void DropGone(const RE::NiPoint3& a_from)
 		{
 			const auto& s = Settings::Get();
 			const float dropBeyondSq = (s.range + 1024.0f) * (s.range + 1024.0f);
-			std::erase_if(g_floaters, [&](auto& a_entry) {
-				auto&      f = a_entry.second;
-				const auto ref = f.handle.get();
-				if (!ref || ref->Get3D() != f.root.get()) {
-					return true;  // unloaded or rebuilt: nothing of ours left on it
-				}
-				const bool moved = !SamePlace(ref->GetPosition(), f.refPos, 1.0f) || !SamePlace(ref->GetAngle(), f.refAngle, 0.001f);
-				if (moved) {
+			for (auto it = g_refs.begin(); it != g_refs.end();) {
+				auto&      e = it->second;
+				const auto ref = e.handle.get();
+				bool       drop = false;
+				bool       restore = false;
+				if (!ref || ref->Get3D() != e.root.get()) {
+					drop = true;  // unloaded or rebuilt: nothing of ours left on it
+				} else if (!SamePlace(ref->GetPosition(), e.refPos, 1.0f) || !SamePlace(ref->GetAngle(), e.refAngle, 0.001f)) {
+					drop = true;  // the game moved it: its 3D is the game's now, putting ours back would undo the move
 					if (s.debugLog) {
-						SKSE::log::info("{:08X} {} was moved by the game: letting go of it", f.id, f.model);
+						SKSE::log::info("{:08X} was moved by the game: letting go of it", it->first);
 					}
-					return true;  // its 3D is the game's now; putting ours back would undo the move
+				} else if (ref->IsDisabled() || !KindEnabled(e.kind) || ref->GetPosition().GetSquaredDistance(a_from) > dropBeyondSq) {
+					drop = true;
+					restore = true;
 				}
-				if (ref->IsDisabled() || !KindEnabled(f.kind) || ref->GetPosition().GetSquaredDistance(a_from) > dropBeyondSq) {
-					if (f.moved) {
-						Restore(f);
+				if (!drop) {
+					// riders taken, knocked off or moved by the game are no longer carried
+					for (auto key : e.pieces) {
+						if (const auto f = g_floaters.find(key); f != g_floaters.end()) {
+							for (auto& r : f->second.riders) {
+								if (!r.gone) {
+									// (a loose one's position follows its body as we carry it: knocks are caught by Disturbed)
+									const auto rref = r.handle.get();
+									const bool loose = std::any_of(r.bodies.begin(), r.bodies.end(), [](const Body& b) { return b.loose; });
+									if (!rref || rref->IsDisabled() || rref->Get3D() != r.root.get() || (!loose && !SamePlace(rref->GetPosition(), r.refPos, 1.0f))) {
+										r.gone = true;
+									}
+								}
+							}
+						}
 					}
-					return true;
+					++it;
+					continue;
 				}
-				return false;
-			});
+				for (auto key : e.pieces) {
+					if (const auto f = g_floaters.find(key); f != g_floaters.end()) {
+						if (restore && f->second.moved) {
+							Restore(f->second);
+						}
+					}
+					Forget(key);
+				}
+				it = g_refs.erase(it);
+			}
 		}
 
 		// ---------------------------------------------------------------------------------------------------------
@@ -570,7 +956,7 @@ namespace Floaters
 
 		bool NearAnyFloater(const RE::NiPoint3& a_pos)
 		{
-			for (const auto& [id, f] : g_floaters) {
+			for (const auto& [key, f] : g_floaters) {
 				const float r = f.radius + 300.0f;
 				if (FlatDistanceSq(a_pos, f.pivot) < r * r) {
 					return true;
@@ -582,15 +968,16 @@ namespace Floaters
 		Floater* FloaterUnder(RE::bhkCharacterController* a_ctrl, const RE::NiPoint3& a_pos)
 		{
 			if (const auto body = a_ctrl->supportBody.get()) {
-				if (const auto col = body->GetCollidable()) {
-					if (const auto ref = RE::TESHavokUtilities::FindCollidableRef(*col)) {
-						const auto it = g_floaters.find(ref->GetFormID());
-						return it != g_floaters.end() ? &it->second : nullptr;  // something else
-					}
+				if (const auto it = g_bodyOwner.find(body); it != g_bodyOwner.end()) {
+					const auto f = g_floaters.find(it->second);
+					return f != g_floaters.end() ? &f->second : nullptr;
+				}
+				if (const auto col = body->GetCollidable(); col && RE::TESHavokUtilities::FindCollidableRef(*col)) {
+					return nullptr;  // standing on something else
 				}
 			}
 			// the controller didn't say what it stands on: inside one's footprint, at its deck, counts
-			for (auto& [id, f] : g_floaters) {
+			for (auto& [key, f] : g_floaters) {
 				const RE::NiPoint3 d = a_pos - f.pivot;
 				const auto&        hull = f.sim.GetHull();
 				const float        u = Dot(d, f.axisU) / kUnits;
@@ -682,10 +1069,10 @@ namespace Floaters
 				return;
 			}
 			// a moment off it (stepping over a seam, a hop) doesn't count as getting on again
-			const bool fresh = tr.on != on->id || g_time - tr.lastOn > 0.25;
+			const bool fresh = tr.on != on->key || g_time - tr.lastOn > 0.25;
 			tr.lastOn = g_time;
 			if (fresh) {
-				tr.on = on->id;
+				tr.on = on->key;
 				tr.since = g_time;
 				tr.landed = g_time - tr.touchdown < 0.3 && tr.lastFall > 1.0f;  // touched down on it a moment ago
 			}
@@ -706,24 +1093,27 @@ namespace Floaters
 			}
 
 			if (a_player) {
-				g_playerOn = on->id;
-				if (!on->announced) {
-					on->announced = true;
+				g_playerOn = on->key;
+				if (fresh) {
+					// once per model a session: how it should behave under you, for tuning
 					const auto&  hull = on->sim.GetHull();
-					const double side = 0.375 * hull.beam;
+					const bool   alongU = hull.length < hull.beam;  // across the narrower side
+					const double side = 0.375 * (std::min)(hull.length, hull.beam);
 					const auto   centre = on->sim.Static(0.0, 0.0, tr.mass, height);
-					const auto   edge = on->sim.Static(0.0, side, tr.mass, height);
-					SKSE::log::info("You're on {} ({}, {:.1f} x {:.1f} m, {:.0f} cm above the water, hull {:.0f} kg). You weigh {:.0f} kg ({:.0f} of it armour and weapons): "
-					                "standing in the middle it settles {:.1f} cm lower, {:.1f} m to the side it tips {:.1f} degrees{}",
-						on->model, KindName(on->kind), hull.length, hull.beam, hull.freeboard * 100.0, on->sim.HullMass(), tr.mass, tr.gear,
-						centre.heave * 100.0, side, edge.roll / kDeg, landedAt > 0.0f ? std::format(" (you landed on it falling at {:.1f} m/s)", landedAt) : std::string());
+					const auto   edge = on->sim.Static(alongU ? side : 0.0, alongU ? 0.0 : side, tr.mass, height);
+					SayOnce("on|" + on->model,
+						std::format("You're on {} ({}, {:.1f} x {:.1f} m, {:.1f} m deep, {:.0f} cm out of the water, hull {:.0f} kg, {} things riding on it). "
+									"You weigh {:.0f} kg ({:.0f} of it armour and weapons): standing in the middle it settles {:.1f} cm lower, {:.1f} m to the side it tips {:.1f} degrees{}",
+							on->model, KindName(on->kind), hull.length, hull.beam, hull.height, hull.freeboard * 100.0, on->sim.HullMass(), on->riders.size(), tr.mass, tr.gear,
+							centre.heave * 100.0, side, std::abs(alongU ? edge.pitch : edge.roll) / kDeg,
+							landedAt > 0.0f ? std::format(" (you landed on it falling at {:.1f} m/s)", landedAt) : std::string()));
 				}
 			}
 		}
 
 		void GatherLoads(RE::PlayerCharacter* a_player, float a_dt)
 		{
-			for (auto& [id, f] : g_floaters) {
+			for (auto& [key, f] : g_floaters) {
 				f.loads.clear();
 				f.hits.clear();
 			}
@@ -748,19 +1138,24 @@ namespace Floaters
 		{
 			const auto& s = Settings::Get();
 			const float swellRange2 = s.swellRange * s.swellRange;
-			for (auto& [id, f] : g_floaters) {
+			++g_frame;
+			for (auto& [key, f] : g_floaters) {
 				f.sim.Step(a_dt, f.loads.data(), static_cast<int>(f.loads.size()));
 				for (const auto& h : f.hits) {
 					f.sim.Impact(h.u, h.v, h.mass, h.fall);
 				}
 				const bool  loaded = !f.loads.empty();
+				const bool  settled = !loaded && f.sim.Settled();
 				const float dist2 = FlatDistanceSq(a_from, f.pivot);
 				const bool  swell = s.swell && dist2 < swellRange2;
-				if (!loaded && !swell && f.sim.Settled()) {
+				if (settled && !swell) {
 					if (f.moved) {
 						Restore(f);
-						f.shown = {};
 					}
+					continue;
+				}
+				// only rocking in the swell, a little way off: every other frame is plenty for a centimetre
+				if (settled && dist2 > 700.0f * 700.0f && ((g_frame + static_cast<std::uint32_t>(key)) & 1u)) {
 					continue;
 				}
 				floatsim::Swell sw{};
@@ -769,18 +1164,22 @@ namespace Floaters
 				}
 				f.shown = f.sim.Shown(g_time, sw);
 				// The collision moves too when someone is on it, it's still moving from someone, or you could step on
-				// it next; a floe only rocking in the swell further off moves its model alone (cheaper, and a centimetre
-				// of difference nobody can stand on doesn't matter).
+				// it next; one only rocking in the swell further off moves its model alone (cheaper, and a centimetre of
+				// difference nobody can stand on doesn't matter).
 				const float touchRange = f.radius + 400.0f;
-				Apply(f, f.shown, loaded || !f.sim.Settled() || dist2 < touchRange * touchRange);
+				Apply(f, f.shown, !settled || dist2 < touchRange * touchRange);
 			}
 		}
 
 		void UpdateStatus(RE::PlayerCharacter* a_player)
 		{
 			Status st;
-			for (const auto& [id, f] : g_floaters) {
-				(f.kind == Kind::kIce ? st.floes : st.boats)++;
+			for (const auto& [id, e] : g_refs) {
+				if (e.kind == Kind::kIce) {
+					st.floes += static_cast<int>(e.pieces.size());  // each slab of a field counts
+				} else {
+					++st.boats;
+				}
 			}
 			if (const auto it = g_tracks.find(a_player->GetFormID()); it != g_tracks.end()) {
 				st.yourMass = it->second.mass;
@@ -798,6 +1197,9 @@ namespace Floaters
 				st.length = static_cast<float>(hull.length);
 				st.beam = static_cast<float>(hull.beam);
 				st.freeboardCm = static_cast<float>(hull.freeboard * 100.0);
+				for (const auto& r : f.riders) {
+					st.riders += r.gone ? 0 : 1;
+				}
 			}
 			std::scoped_lock l(g_statusLock);
 			g_status = std::move(st);
@@ -849,13 +1251,20 @@ namespace Floaters
 
 	void Reset()
 	{
-		for (auto& [id, f] : g_floaters) {
-			const auto ref = f.handle.get();
-			if (f.moved && ref && ref->Get3D() == f.root.get()) {
-				Restore(f);
+		for (auto& [id, e] : g_refs) {
+			const auto ref = e.handle.get();
+			if (!ref || ref->Get3D() != e.root.get()) {
+				continue;
+			}
+			for (auto key : e.pieces) {
+				if (const auto f = g_floaters.find(key); f != g_floaters.end() && f->second.moved) {
+					Restore(f->second);
+				}
 			}
 		}
 		g_floaters.clear();
+		g_refs.clear();
+		g_bodyOwner.clear();
 		g_cells.clear();
 		g_tracks.clear();
 		g_classes.clear();  // the [Models] words may have changed

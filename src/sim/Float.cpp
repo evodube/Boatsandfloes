@@ -40,13 +40,13 @@ namespace floatsim
 		}
 	}
 
-	double SoftLimit(double a_x, double a_limit)
+	double SoftLimit(double a_x, double a_limit, double a_knee)
 	{
 		if (!(a_limit > 0.0)) {
 			return 0.0;
 		}
 		const double a = std::abs(a_x);
-		const double knee = 0.6 * a_limit;
+		const double knee = a_knee * a_limit;
 		if (a <= knee) {
 			return a_x;
 		}
@@ -168,7 +168,8 @@ namespace floatsim
 		// Past what's shown it hits a stop, like a hull whose deck has gone under: no further, and nothing carried on in
 		// that direction, so it comes straight back once the weight is off.
 		const double tiltStop = 1.5 * (std::max)(_params.maxTilt, 0.02);
-		const double sinkStop = 1.5 * DropLimit();
+		const bool   ice = _hull.kind == Kind::kIce;
+		const double sinkStop = (ice ? 3.0 : 1.5) * DropLimit();
 		auto stop = [](double& a_x, double& a_v, double a_lo, double a_hi) {
 			if (a_x > a_hi) {
 				a_x = a_hi;
@@ -182,7 +183,17 @@ namespace floatsim
 		const int    n = (std::max)(1, static_cast<int>(std::ceil(a_dt / kMaxStep)));
 		const double h = a_dt / n;
 		for (int i = 0; i < n; ++i) {
-			Integrate(_pose.heave, _vel.heave, t.fh, t.kh, t.mh, _params.heaveDamping, h);
+			// Ice sinking deep: the water cushions it, pushing back harder the further past halfway to its limit it
+			// goes, so a landing springs back up out of the water instead of running into the limit and stopping dead
+			double fh = t.fh;
+			if (ice) {
+				const double down = DropLimit();
+				const double e = (_pose.heave - 0.5 * down) / down;
+				if (e > 0.0) {
+					fh -= t.kh * down * 6.0 * e * e;
+				}
+			}
+			Integrate(_pose.heave, _vel.heave, fh, t.kh, t.mh, _params.heaveDamping, h);
 			Integrate(_pose.roll, _vel.roll, t.mr, t.kr, t.ir, _params.rockDamping, h);
 			Integrate(_pose.pitch, _vel.pitch, t.mp, t.kp, t.ip, _params.rockDamping, h);
 			stop(_pose.heave, _vel.heave, -_hull.freeboard, sinkStop);
@@ -253,7 +264,8 @@ namespace floatsim
 			p.pitch *= corner / tilt;
 		}
 		if (const double sink = p.heave + corner; sink > 1e-9) {
-			p.heave = SoftLimit(sink, down) - corner;
+			// (ice is cushioned before it gets there, in Step: this only catches what gets past)
+			p.heave = SoftLimit(sink, down, _hull.kind == Kind::kIce ? 0.85 : 0.6) - corner;
 		}
 		if (_params.limitRise && corner - p.heave > up) {
 			// sink it a little rather than lift the high edge out of the water (the low edge still stays within

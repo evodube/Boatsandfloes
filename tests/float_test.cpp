@@ -45,7 +45,7 @@ namespace
 		Params p;
 		p.strength = 100.0;  // Strength 1 in the INI
 		p.maxTilt = Rad(22.0);
-		p.awash = 0.10;
+		p.awash = 0.25;
 		p.sizeRef = 8.0;
 		p.heaveShare = 0.15;
 		p.speed = 2.0;

@@ -1,4 +1,4 @@
-// Rock the Boat - boats and ice floes that react to your weight.
+// Boats and Floes - boats and ice floes that react to your weight.
 // Copyright (C) 2026 evodube.
 //
 // This program is free software: you can redistribute it and/or modify
@@ -44,7 +44,7 @@ namespace
 		if (!path) {
 			return;
 		}
-		*path /= "RockTheBoat.log";
+		*path /= "BoatsAndFloes.log";
 		auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(path->string(), true);
 		auto log = std::make_shared<spdlog::logger>("global log", std::move(sink));
 		log->set_level(spdlog::level::info);
@@ -80,17 +80,17 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	SKSE::Init(a_skse);
 	SetupLog();
-	SKSE::log::info("Rock the Boat {} loaded (game {})", SKSE::PluginDeclaration::GetSingleton()->GetVersion().string("."sv),
+	SKSE::log::info("Boats and Floes {} loaded (game {})", SKSE::PluginDeclaration::GetSingleton()->GetVersion().string("."sv),
 		REL::Module::get().version().string("."sv));
 
 	if (REL::Module::IsVR()) {
-		SKSE::log::error("Rock the Boat doesn't support Skyrim VR");
+		SKSE::log::error("Boats and Floes doesn't support Skyrim VR");
 		return false;
 	}
 
 	Settings::Load();
 	if (!Settings::Get().enabled) {
-		SKSE::log::info("Turned off in RockTheBoat.ini (it can be turned on from the SKSE Menu Framework page)");
+		SKSE::log::info("Turned off in BoatsAndFloes.ini (it can be turned on from the SKSE Menu Framework page)");
 	}
 	if (!SKSE::GetMessagingInterface()->RegisterListener(OnMessage)) {
 		SKSE::log::error("Could not register with the SKSE messaging interface");

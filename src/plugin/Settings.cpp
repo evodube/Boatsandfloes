@@ -1,4 +1,4 @@
-// Rock the Boat - boats and ice floes that react to your weight.
+// Boats and Floes - boats and ice floes that react to your weight.
 // Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
 #include "Settings.h"
 
@@ -8,7 +8,7 @@ namespace Settings
 	{
 		Values g_v;
 
-		const std::filesystem::path kPath = "Data/SKSE/Plugins/RockTheBoat.ini";
+		const std::filesystem::path kPath = "Data/SKSE/Plugins/BoatsAndFloes.ini";
 
 		std::string Trim(std::string a_s)
 		{

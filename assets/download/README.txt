@@ -1,4 +1,4 @@
-Rock the Boat - boats and ice floes that react to your weight
+Boats and Floes - boats and ice floes that react to your weight
 by evodube - version 0.4.2
 
 Step into a rowboat and it dips and tilts towards your feet. Jump onto a small ice floe and it tips, further the
@@ -9,10 +9,10 @@ lying in a boat rocks with it.
   Beached boats, wrecks and icebergs stay put. Modded boats (rafts, canoes, barges and the like) and floes are found
   by their model's name, with nothing to set up. The bigger the boat, the less your weight moves it: a longboat
   barely dips.
-- The Sea of Ghosts floe fields are one mesh per field in the game. The first time the game starts with Rock the Boat,
+- The Sea of Ghosts floe fields are one mesh per field in the game. The first time the game starts with Boats and Floes,
   it makes a copy of each field split into one piece per slab, so every slab tips on its own. They look exactly as
   before, and you stand right on the ice. Whatever floe meshes you have installed are the ones split, so mesh
-  replacers and modded floe fields work too. The copies go in Data\meshes\RockTheBoat\Split\ (with MO2, your
+  replacers and modded floe fields work too. The copies go in Data\meshes\BoatsAndFloes\Split\ (with MO2, your
   overwrite folder; you can move them into a mod of their own) and are remade by themselves if a floe mesh changes.
   Nothing of the game's is replaced.
 - Nets, buckets, crates, sacks and anything else lying in a boat move with it. Knock something or pick it up and it's
@@ -36,7 +36,7 @@ Not Skyrim VR.
 Optional: SKSE Menu Framework, for a settings page in game (every setting live, and what you weigh and how far what
 you stand on has sunk and tipped).
 
-Settings: Data\SKSE\Plugins\RockTheBoat.ini, or the SKSE Menu Framework page.
+Settings: Data\SKSE\Plugins\BoatsAndFloes.ini, or the SKSE Menu Framework page.
   [Boats] / [Ice]  Strength      how much your weight does (1 for both)
                    MaxTilt       never tips further than this (boats 8, ice 22 degrees)
                    Landing       how hard a jump lands
@@ -48,7 +48,7 @@ Settings: Data\SKSE\Plugins\RockTheBoat.ini, or the SKSE Menu Framework page.
                    that don't; TetherWords: ropes tied to a boat (rope);
                    SplitFields splits floe fields into slabs (on)
 
-Log: Documents\My Games\Skyrim Special Edition\SKSE\RockTheBoat.log. It says once per model whether it floats (or why
+Log: Documents\My Games\Skyrim Special Edition\SKSE\BoatsAndFloes.log. It says once per model whether it floats (or why
 not), and the first time you stand on one, how big it is, what you weigh, and how far it sinks and tips under you.
 
 License: GPL-3.0 (LICENSE.txt next to this file).

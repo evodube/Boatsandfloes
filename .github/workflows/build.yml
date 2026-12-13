@@ -157,10 +157,10 @@ jobs:
         shell: pwsh
         run: |
           $out = "package"
-          $p = "$out/Data/SKSE/Plugins/RockTheBoat"
+          $p = "$out/Data/SKSE/Plugins/BoatsAndFloes"
           New-Item -ItemType Directory -Force -Path $p | Out-Null
-          Copy-Item build/Release/RockTheBoat.dll "$out/Data/SKSE/Plugins/"
-          Copy-Item RockTheBoat.ini "$out/Data/SKSE/Plugins/"
+          Copy-Item build/Release/BoatsAndFloes.dll "$out/Data/SKSE/Plugins/"
+          Copy-Item BoatsAndFloes.ini "$out/Data/SKSE/Plugins/"
           Copy-Item LICENSE.txt "$p/"
           Copy-Item assets/download/README.txt "$p/"
 
@@ -169,17 +169,17 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item -Recurse package $env:RUNNER_TEMP/dist-out
-          if (Test-Path build/Release/RockTheBoat.pdb) { Copy-Item build/Release/RockTheBoat.pdb $env:RUNNER_TEMP/dist-out/ }
+          if (Test-Path build/Release/BoatsAndFloes.pdb) { Copy-Item build/Release/BoatsAndFloes.pdb $env:RUNNER_TEMP/dist-out/ }
           "run ${{ github.run_id }} sha ${{ github.sha }}" | Out-File $env:RUNNER_TEMP/dist-out/BUILD.txt
           cd $env:RUNNER_TEMP/dist-out
           git init -q -b dist
           git config user.name "ci"; git config user.email "ci@users.noreply.github.com"
-          git add -A; git commit -q -m "Rock the Boat build ${{ github.run_id }}"
+          git add -A; git commit -q -m "Boats and Floes build ${{ github.run_id }}"
           git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" dist
 
       - name: Upload package
         if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[dist]')
         uses: actions/upload-artifact@v4
         with:
-          name: Rock the Boat
+          name: Boats and Floes
           path: package/

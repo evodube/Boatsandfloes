@@ -1,10 +1,10 @@
-// Rock the Boat - boats and ice floes that react to your weight.
+// Boats and Floes - boats and ice floes that react to your weight.
 // Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
 #pragma once
 
 #include "../sim/Float.h"
 
-// Data/SKSE/Plugins/RockTheBoat.ini, read when the game starts; the SKSE Menu Framework page changes them live and can
+// Data/SKSE/Plugins/BoatsAndFloes.ini, read when the game starts; the SKSE Menu Framework page changes them live and can
 // write them back.
 namespace Settings
 {

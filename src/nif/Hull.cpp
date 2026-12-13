@@ -1,4 +1,4 @@
-// Rock the Boat - boats and ice floes that react to your weight.
+// Boats and Floes - boats and ice floes that react to your weight.
 // Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
 #include "Hull.h"
 

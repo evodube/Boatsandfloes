@@ -1,4 +1,4 @@
-# Rock the Boat
+# Boats and Floes
 
 An SKSE plugin for Skyrim SE 1.5.97, AE 1.6.x and 1.7.x: boats and ice floes that react to your weight. Step into a
 rowboat and it dips and tilts towards your feet; jump onto a small ice floe and it tips, further the heavier your
@@ -18,7 +18,7 @@ armour. Big floes barely move.
   mesh per field (`icefloessolid02` holds 71 slabs, `icefloes01` 25, `icefloessolid01` 3, each with one collision for
   the lot). When the data has loaded, every ice model is read through the game's own file system (so whichever mesh
   is installed, vanilla, replacer or a mod's own field) and, if it's made of separate slabs, a copy is written to
-  `Data/meshes/RockTheBoat/Split/` with each slab under its own node and its own fixed collision (its convex hull, the
+  `Data/meshes/BoatsAndFloes/Split/` with each slab under its own node and its own fixed collision (its convex hull, the
   mesh's own ice material); the floes using it are pointed at the copy. Geometry is vertex-for-vertex the source's; the
   slush and anything see-through stay on the root. A slab is a part of the geometry that crosses the waterline and is at
   least `MinLength` across (vertices within 1 unit count as joined, so a sculpted slab whose parts only nearly meet is
@@ -75,7 +75,7 @@ armour. Big floes barely move.
   (the collision is moved without velocity, so a drifting deck would slide from under their feet).
 - **SKSE Menu Framework page** (optional): every setting live, saved back into the INI; how many boats and floes float
   near you, what you weigh, and what you're standing on with how far it's sunk and tipped right now.
-- **Log** (`RockTheBoat.log`): once per model, whether it floats (its size) or why not; the first time you stand on each
+- **Log** (`BoatsAndFloes.log`): once per model, whether it floats (its size) or why not; the first time you stand on each
   model, its size, height above the water, hull mass and what rides on it, your weight, and how far it settles and tips
   under you. `[Debug] Log = 1` lists every single piece and rider found.
 

@@ -1,4 +1,4 @@
-// Rock the Boat - boats and ice floes that react to your weight.
+// Boats and Floes - boats and ice floes that react to your weight.
 // Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
 //
 // The float physics on its own: g++ -std=c++20 -O2 tests/float_test.cpp src/sim/Float.cpp && ./a.out

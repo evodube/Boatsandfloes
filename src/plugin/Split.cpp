@@ -1,4 +1,4 @@
-// Rock the Boat - boats and ice floes that react to your weight.
+// Boats and Floes - boats and ice floes that react to your weight.
 // Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
 #include "Split.h"
 
@@ -15,9 +15,9 @@ namespace Split
 		constexpr std::uint32_t kSplitterVersion = 5;
 		constexpr float         kUnits = 69.991249f;  // game units per metre
 
-		const std::filesystem::path kFolder = "Data/meshes/RockTheBoat/Split";
+		const std::filesystem::path kFolder = "Data/meshes/BoatsAndFloes/Split";
 		const std::filesystem::path kRecords = kFolder / "cache.txt";
-		constexpr const char*       kModelPrefix = "RockTheBoat\\Split\\";
+		constexpr const char*       kModelPrefix = "BoatsAndFloes\\Split\\";
 
 		struct Record
 		{
@@ -63,7 +63,7 @@ namespace Split
 			std::error_code ec;
 			std::filesystem::create_directories(kFolder, ec);
 			std::ofstream out(kRecords, std::ios::trunc);
-			out << "# Rock the Boat's split floe meshes: what each was made from. Delete this file to have them all remade.\n";
+			out << "# Boats and Floes's split floe meshes: what each was made from. Delete this file to have them all remade.\n";
 			for (const auto& [path, r] : a_records) {
 				out << path << '\t' << std::format("{:016x}", r.hash) << '\t' << r.version << '\t' << r.pieces << '\t' << r.why << '\n';
 			}

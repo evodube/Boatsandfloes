@@ -30,12 +30,13 @@ namespace
 	Params BoatParams()
 	{
 		Params p;
-		p.strength = 12.0;  // Strength 1 in the INI
-		p.maxTilt = Rad(12.0);
+		p.strength = 7.0;  // Strength 1 in the INI
+		p.maxTilt = Rad(8.0);
 		p.edgeFraction = 0.65;
 		p.heaveDamping = 0.3;
-		p.rockDamping = 0.12;
-		p.landing = 1.5;
+		p.rockDamping = 0.2;
+		p.landing = 0.8;
+		p.fullLength = 10.0;
 		return p;
 	}
 
@@ -56,6 +57,7 @@ namespace
 	// its posts); the Sea of Ghosts slabs are 3-8 m across, about 0.4 m out of the water and 1-1.5 m under it; the
 	// frozen marsh floes are thin sheets
 	Hull Rowboat() { return { Kind::kBoat, 2.8, 9.7, 2.2, 1.9, 0.3 }; }
+	Hull Longboat() { return { Kind::kBoat, 8.7, 31.3, 6.8, 6.0, 0.8 }; }  // 31 m with its mast and sail
 	Hull SmallFloe() { return { Kind::kIce, 3.5, 3.5, 1.4, 0.35, 1.05 }; }
 	Hull MediumFloe() { return { Kind::kIce, 6.0, 6.0, 1.7, 0.45, 1.25 }; }
 	Hull LargeFloe() { return { Kind::kIce, 8.0, 8.0, 1.9, 0.5, 1.4 }; }
@@ -265,6 +267,67 @@ int main()
 		Check(bigHi < Rad(0.2), "a huge slab hardly rocks in the swell");
 	}
 
+	// ---- big boats take your weight less
+	{
+		const Floater row = Make(Rowboat(), BoatParams());
+		const Floater lng = Make(Longboat(), BoatParams());
+		Check(lng.Static(0.0, 3.0, 131.0, 1.5).roll < 0.05 * row.Static(0.0, 0.9, 131.0, 1.1).roll,
+			"a 31 m longboat tips a twentieth or less of what a rowboat does under the same person");
+		Hull twenty = Rowboat();
+		twenty.length = 20.0;
+		Params off = BoatParams();
+		off.fullLength = 0.0;
+		const Floater with = Make(twenty, BoatParams());
+		const Floater without = Make(twenty, off);
+		Check(Near(with.Static(0.0, 0.9, 90.0, 1.1).roll, 0.5 * without.Static(0.0, 0.9, 90.0, 1.1).roll),
+			"a boat twice FullLength takes half the push of the weight");
+		const Floater small = Make(Rowboat(), BoatParams());
+		const Floater smallOff = Make(Rowboat(), off);
+		Check(Near(small.Static(0.0, 0.9, 90.0, 1.1).roll, smallOff.Static(0.0, 0.9, 90.0, 1.1).roll), "...and one shorter than it all of it");
+		const Floater floe = Make(HugeFloe(), [] { Params p = IceParams(); p.fullLength = 10.0; return p; }());
+		const Floater floeOff = Make(HugeFloe(), IceParams());
+		Check(Near(floe.Static(1.0, 1.0, 90.0, 1.1).roll, floeOff.Static(1.0, 1.0, 90.0, 1.1).roll), "...ice never falls off with size that way");
+	}
+
+	// ---- open water: waves and a slow drift
+	{
+		Floater f = Make(Rowboat(), BoatParams());
+		Swell s{ 0.012, Rad(0.8), 0.9 };
+		s.bob = 0.06;
+		s.rock = Rad(3.0);
+		s.swing = 0.25;
+		s.turn = Rad(3.0);
+		double heave = 0.0, roll = 0.0, sway = 0.0, surge = 0.0, yaw = 0.0;
+		for (double t = 0.0; t < 120.0; t += 0.05) {
+			s.driftTime = t;
+			const Pose p = f.Shown(t, s);
+			heave = std::fmax(heave, std::fabs(p.heave));
+			roll = std::fmax(roll, std::fabs(p.roll));
+			sway = std::fmax(sway, std::fabs(p.sway));
+			surge = std::fmax(surge, std::fabs(p.surge));
+			yaw = std::fmax(yaw, std::fabs(p.yaw));
+		}
+		std::printf("      (rowboat out in open water: bobs %.1f cm, rocks %.1f deg, drifts %.0f cm sideways and %.0f lengthways, swings %.1f deg)\n",
+			heave * 100.0, Deg(roll), sway * 100.0, surge * 100.0, Deg(yaw));
+		Check(heave > 0.02 && heave < 0.08 && roll > Rad(1.0) && roll < Rad(3.0), "out in open water a rowboat bobs a few cm and rocks a degree or two");
+		Check(sway > 0.15 && sway <= 0.25 + 1e-9 && surge <= 0.125 + 1e-9 && yaw > Rad(2.0) && yaw <= Rad(3.0) + 1e-9,
+			"...and drifts and swings round slowly, no further than asked");
+		s.driftTime = 7.0;
+		const Pose a = f.Shown(10.0, s), b = f.Shown(30.0, s);
+		Check(a.sway == b.sway && a.yaw == b.yaw && a.surge == b.surge, "with its drift clock stopped (someone on it), it stays where it drifted to");
+		const Pose calm = f.Shown(10.0, Swell{ 0.012, Rad(0.8), 0.9 });
+		Check(calm.sway == 0.0 && calm.surge == 0.0 && calm.yaw == 0.0, "the swell alone never moves it sideways or turns it");
+		Floater lng = Make(Longboat(), BoatParams());
+		double lngYaw = 0.0, lngHeave = 0.0;
+		for (double t = 0.0; t < 120.0; t += 0.05) {
+			s.driftTime = t;
+			const Pose p = lng.Shown(t, s);
+			lngYaw = std::fmax(lngYaw, std::fabs(p.yaw));
+			lngHeave = std::fmax(lngHeave, std::fabs(p.heave));
+		}
+		Check(lngYaw < 0.5 * yaw && lngHeave < 0.5 * heave, "a longboat bobs and swings round less than a rowboat");
+	}
+
 	// ---- stability
 	{
 		Floater f = Make({ Kind::kIce, 0.9, 0.8, 0.4, 0.15 }, IceParams());
@@ -297,6 +360,7 @@ int main()
 		struct Case { const char* name; Hull hull; Params params; double edge; };
 		const Case cases[] = {
 			{ "rowboat 2.8 x 9.7 m", Rowboat(), BoatParams(), 0.9 },
+			{ "longboat 8.7 x 31 m", Longboat(), BoatParams(), 3.0 },
 			{ "slab 3.5 m", SmallFloe(), IceParams(), 1.2 },
 			{ "slab 6 m", MediumFloe(), IceParams(), 2.0 },
 			{ "slab 8 m", LargeFloe(), IceParams(), 2.8 },

@@ -53,6 +53,8 @@ namespace floatsim
 		double heaveDamping{ 0.3 };  // fraction of critical damping
 		double rockDamping{ 0.12 };
 		double landing{ 1.5 };       // how hard a landing hits it (times the fall's momentum)
+		double fullLength{ 0.0 };    // m, boats: one longer than this takes the weight's push less and less (a hull
+		                             // twice as long, half; on top of what its own size does); 0: no falloff
 	};
 
 	// How much of someone's weight is on it a_seconds after they stepped on: walking on, the weight comes over half
@@ -74,14 +76,25 @@ namespace floatsim
 		double heave{ 0.0 };  // m, + = lower in the water
 		double roll{ 0.0 };   // rad, + = the +v side lower
 		double pitch{ 0.0 };  // rad, + = the +u side lower
+		// drifting on the water (only ever from the swell: the weight on it doesn't push it sideways)
+		double surge{ 0.0 };  // m along u
+		double sway{ 0.0 };   // m along v
+		double yaw{ 0.0 };    // rad about the vertical, + = anticlockwise seen from above
 	};
 
-	// The gentle rocking water gives everything, loaded or not.
+	// The gentle rocking water gives everything, loaded or not; and, out in open water, waves and a slow drift.
 	struct Swell
 	{
 		double height{ 0.0 };  // m, for a hull 6 m long or shorter (longer ones less)
 		double tilt{ 0.0 };    // rad, likewise
 		double phase{ 0.0 };   // per object, so neighbours don't rock together
+		// open water
+		double bob{ 0.0 };        // m, for a hull 6 m long or shorter (longer ones less)
+		double rock{ 0.0 };       // rad, likewise
+		double swing{ 0.0 };      // m: drifts about this far either way, sideways (half that lengthways)
+		double turn{ 0.0 };       // rad: swings round about this far either way, for a hull 10 m long or shorter
+		double driftTime{ 0.0 };  // s: the drift's own clock (stopped while someone is on it, so it doesn't slide
+		                          // from under their feet)
 	};
 
 	// Smoothly limits |a_x| to a_limit: unchanged below 60% of it, easing in towards it above.
@@ -129,7 +142,8 @@ namespace floatsim
 			double fh, mr, mp;  // what the loads push with
 		};
 		Terms  Compute(const Load* a_loads, int a_count) const;
-		double DropLimit() const;  // how far its lowest corner may go down (m)
+		double DropLimit() const;    // how far its lowest corner may go down (m)
+		double SizeFalloff() const;  // what's left of the weight's push on a boat longer than fullLength
 
 		Hull   _hull{};
 		Params _params{};

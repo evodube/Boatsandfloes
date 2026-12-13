@@ -66,6 +66,11 @@ namespace Menu
 			Changed(UI::SliderFloat("Rocking dies down##boats", &v.boatRockDamping, 0.03f, 1.0f, "%.2f"));
 			Changed(UI::SliderFloat("Bobbing dies down##boats", &v.boatHeaveDamping, 0.03f, 1.0f, "%.2f"));
 			Hint("Low: rocks on for a while after you move. 1: comes straight to rest.");
+			Changed(UI::SliderFloat("Full weight up to##boats", &v.boatFullLength, 3.0f, 40.0f, "%.0f m long"));
+			Hint("Longer boats take your weight less and less: twice as long, half. A 31 m longboat barely dips.");
+			Changed(UI::SliderFloat("Out in open water##boats", &v.boatOpenWater, 0.0f, 2.0f, "x%.2f"));
+			Hint("Boats away from the shore and docks bob, rock and drift slowly on their own, out to the Range at the top. "
+				 "Moored ones much less; the drift stops while someone is aboard. 0: off.");
 
 			UI::SeparatorText("Ice floes");
 			Changed(UI::Checkbox("On##ice", &v.ice));

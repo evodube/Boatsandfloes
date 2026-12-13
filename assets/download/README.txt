@@ -5,8 +5,10 @@ Step into a rowboat and it dips and tilts towards your feet. Jump onto a small i
 heavier your armour. Big floes barely move; walk to the edge of a small one and it goes awash under you. Whatever is
 lying in a boat rocks with it.
 
-- Every rowboat and ice floe that's really floating: upright, in the water, not resting on the ground. Beached boats,
-  wrecks and icebergs stay put. Modded boats and floes are found by their model's name, with nothing to set up.
+- Every rowboat, longboat and ice floe that's really floating: upright, in the water, not resting on the ground.
+  Beached boats, wrecks and icebergs stay put. Modded boats (rafts, canoes, barges and the like) and floes are found
+  by their model's name, with nothing to set up. The bigger the boat, the less your weight moves it: a longboat
+  barely dips.
 - The Sea of Ghosts floe fields are one mesh per field in the game. The first time the game starts with Hearthfloat,
   it makes a copy of each field split into one piece per slab, so every slab tips on its own. They look exactly as
   before, and you stand right on the ice. Whatever floe meshes you have installed are the ones split, so mesh
@@ -14,13 +16,15 @@ lying in a boat rocks with it.
   overwrite folder; you can move them into a mod of their own) and are remade by themselves if a floe mesh changes.
   Nothing of the game's is replaced.
 - Nets, buckets, crates, sacks and anything else lying in a boat move with it. Knock something or pick it up and it's
-  yours again.
+  yours again. A rope tied from a boat to a dock post follows the boat at its end, the dock end staying put.
 - What you weigh is your body plus your worn armour, shield and weapons: a full set of Daedric adds over 50 kg,
   leather about 7. Your pack can count too (off by default).
 - Followers, NPCs and creatures standing on them weigh them down too: a horse on a floe, a follower in your boat.
 - Jumping onto one hits it harder than stepping on. It rocks, bobs and settles like a boat on water, and comes back
   level when you step off.
 - Boats and floes near you rock gently in the swell, a centimetre or so (it can be turned off).
+- Boats out in open water bob, rock and slowly drift and swing round on their own, even with nobody near them. Moored
+  ones by a dock or tied with a rope much less, and the drift stops while you're aboard.
 - You stand on what you see: the boat's collision moves with it.
 - Only the model and its collision move. Where the game placed the boat or floe never changes, so nothing goes into
   your save, and uninstalling leaves nothing behind.
@@ -32,11 +36,14 @@ you stand on has sunk and tipped).
 
 Settings: Data\SKSE\Plugins\Hearthfloat.ini, or the SKSE Menu Framework page.
   [Boats] / [Ice]  Strength      how much your weight does (1 for both)
-                   MaxTilt       never tips further than this (boats 12, ice 22 degrees)
+                   MaxTilt       never tips further than this (boats 8, ice 22 degrees)
                    Landing       how hard a jump lands
   [Weight]         BodyMass, ArmorKgPerWeight, Carried
+  [Boats]          FullLength    longer boats than this take your weight less (10 m)
+                   OpenWater     how much boats out in open water move on their own (1; 0 off)
   [Swell]          the gentle rocking, its height, tilt and range
-  [Models]         the words in a model's path that make it float (boat, floe), and the ones that don't;
+  [Models]         the words in a model's path that make it float (boat, floe, raft, canoe...), and the ones
+                   that don't; TetherWords: ropes tied to a boat (rope);
                    SplitFields splits floe fields into slabs (on)
 
 Log: Documents\My Games\Skyrim Special Edition\SKSE\Hearthfloat.log. It says once per model whether it floats (or why

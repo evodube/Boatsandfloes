@@ -18,11 +18,13 @@ namespace Settings
 		// [Boats]
 		bool  boats = true;
 		float boatStrength = 1.0f;   // what your weight does, times this
-		float boatMaxTilt = 12.0f;   // degrees
+		float boatMaxTilt = 8.0f;    // degrees
 		float boatLowSide = 0.65f;   // how much of its height above the water the low gunwale may lose
 		float boatHeaveDamping = 0.3f;
-		float boatRockDamping = 0.12f;
-		float boatLanding = 1.5f;    // how hard a landing hits it
+		float boatRockDamping = 0.2f;
+		float boatLanding = 0.8f;    // how hard a landing hits it
+		float boatFullLength = 10.0f; // m: longer boats take your weight less and less (twice as long, half)
+		float boatOpenWater = 1.0f;  // out in open water they bob, rock and drift on their own, times this (0: off)
 
 		// [Ice]
 		bool  ice = true;
@@ -49,7 +51,8 @@ namespace Settings
 		std::vector<std::string> words;     // a model path with one of these words floats...
 		std::vector<std::string> iceWords;  // ...as ice if it also has one of these, otherwise as a boat
 		std::vector<std::string> exclude;   // ...unless it has one of these
-		float                    maxLength = 30.0f;  // m: longer ones are left alone
+		std::vector<std::string> tetherWords;  // a rope (or the like) tied to a boat turns with it about its other end
+		float                    maxLength = 40.0f;  // m: longer ones are left alone
 		float                    minLength = 0.8f;   // m: so are smaller ones
 		float                    maxPlacedTilt = 15.0f;  // degrees: one placed leaning more than this is beached or wrecked
 		bool                     splitFields = true;     // floe fields made of separate slabs get a copy split into one piece each

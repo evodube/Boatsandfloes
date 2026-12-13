@@ -96,6 +96,8 @@ namespace Settings
 			a_fn("boats.heavedamping", a_v.boatHeaveDamping);
 			a_fn("boats.rockdamping", a_v.boatRockDamping);
 			a_fn("boats.landing", a_v.boatLanding);
+			a_fn("boats.fulllength", a_v.boatFullLength);
+			a_fn("boats.openwater", a_v.boatOpenWater);
 
 			a_fn("ice.enabled", a_v.ice);
 			a_fn("ice.strength", a_v.iceStrength);
@@ -118,6 +120,7 @@ namespace Settings
 			a_fn("models.words", a_v.words);
 			a_fn("models.icewords", a_v.iceWords);
 			a_fn("models.exclude", a_v.exclude);
+			a_fn("models.tetherwords", a_v.tetherWords);
 			a_fn("models.maxlength", a_v.maxLength);
 			a_fn("models.minlength", a_v.minLength);
 			a_fn("models.maxplacedtilt", a_v.maxPlacedTilt);
@@ -159,9 +162,10 @@ namespace Settings
 	void Load()
 	{
 		Values v;
-		v.words = List("boat, floe");
+		v.words = List("boat, floe, raft, canoe, kayak, skiff, dinghy, barge, pontoon");
 		v.iceWords = List("ice, floe");
-		v.exclude = List("wreck, anim, lod, chunk, frost, berg, house, dock, ramp, rack");
+		v.exclude = List("wreck, anim, lod, chunk, frost, berg, house, dock, ramp, rack, rafter, craft");
+		v.tetherWords = List("rope");
 
 		const auto kv = Read(kPath);
 		ForEachKey(v, [&](const char* a_key, auto& a_out) {
@@ -253,8 +257,9 @@ namespace Settings
 		// What Strength 1 means: the push of your weight is this many times what the water alone would give. Skyrim's
 		// rowboat is 9.7 m long and its floe slabs are 4-8 m across and over a metre thick (a 6 m slab weighs 40 tonnes),
 		// so the water alone would barely let them move; these make a 6 m slab tip about 9 degrees under someone in no
-		// armour two metres from its middle, and a rowboat 5 degrees under someone 0.9 m off its middle.
-		constexpr double kBoatBase = 12.0;
+		// armour two metres from its middle, and a rowboat 3 degrees under someone 0.9 m off its middle. A boat longer
+		// than FullLength takes less (a 31 m longboat barely dips).
+		constexpr double kBoatBase = 7.0;
 		constexpr double kIceBase = 60.0;
 		constexpr double kDeg = floatsim::kPi / 180.0;
 		const auto&      v = g_v;
@@ -274,6 +279,7 @@ namespace Settings
 			p.heaveDamping = v.boatHeaveDamping;
 			p.rockDamping = v.boatRockDamping;
 			p.landing = v.boatLanding;
+			p.fullLength = v.boatFullLength;
 		}
 		return p;
 	}

@@ -89,6 +89,22 @@ namespace Floaters
 
 		float Dot(const RE::NiPoint3& a, const RE::NiPoint3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 
+		RE::NiPoint3 Cross(const RE::NiPoint3& a, const RE::NiPoint3& b) { return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x }; }
+
+		float Length(const RE::NiPoint3& a) { return std::sqrt(Dot(a, a)); }
+
+		// the shortest turn taking direction a to direction b
+		Quat FromTo(const RE::NiPoint3& a, const RE::NiPoint3& b)
+		{
+			const RE::NiPoint3 axis = Cross(a, b);
+			const float        s = Length(axis);
+			if (s < 1e-6f) {
+				return {};
+			}
+			const float angle = std::atan2(s, Dot(a, b));
+			return FromRotationVector(axis * (angle / s));
+		}
+
 		float FlatDistanceSq(const RE::NiPoint3& a, const RE::NiPoint3& b)
 		{
 			const float dx = a.x - b.x, dy = a.y - b.y;
@@ -161,7 +177,7 @@ namespace Floaters
 					auto        has = [&](const std::vector<std::string>& a_words) {
                         return std::any_of(a_words.begin(), a_words.end(), [&](const std::string& w) { return path.find(w) != std::string::npos; });
 					};
-					if (!path.empty() && has(s.words) && !has(s.exclude)) {
+					if (!path.empty() && has(s.words) && !has(s.exclude) && !has(s.tetherWords)) {  // a rope never floats
 						kind = has(s.iceWords) ? Kind::kIce : Kind::kBoat;
 					}
 				}
@@ -223,6 +239,10 @@ namespace Floaters
 			RE::NiPoint3                  refAngle;
 			std::vector<Body>             bodies;
 			bool                          gone{ false };  // picked up, knocked off, moved by the game: no longer ours
+			// a rope tied to it: turns about its other end (anchor) so the end tied to the boat follows it
+			bool                          tether{ false };
+			RE::NiPoint3                  anchor;
+			RE::NiPoint3                  tied;
 		};
 
 		// A part of the model that stays where it is while the rest moves: the slush or water ring around a floe.
@@ -262,6 +282,10 @@ namespace Floaters
 			floatsim::Floater             sim;
 			floatsim::Pose                shown;
 			double                        phase{ 0.0 };
+			float                         openWaves{ 0.0f };  // boats out in open water: how much of the waves...
+			float                         openDrift{ 0.0f };  // ...and of the drift they get (less when moored)
+			double                        driftClock{ 0.0 };  // the drift's own time: stops while someone is on it
+			double                        driftRate{ 1.0 };
 			std::vector<floatsim::Load>   loads;  // this frame's
 			std::vector<Hit>              hits;
 			bool                          moved{ false };
@@ -437,10 +461,12 @@ namespace Floaters
 		void Apply(Floater& a_f, const floatsim::Pose& a_pose, bool a_collide)
 		{
 			// roll lowers the +v side: a turn about u by -roll; pitch lowers the +u end: a turn about v by +pitch
+			// then the drift: a turn about the vertical and a shift along its sides
 			const RE::NiPoint3  turn = a_f.axisU * static_cast<float>(-a_pose.roll) + a_f.axisV * static_cast<float>(a_pose.pitch);
-			const Quat          q = FromRotationVector(turn);
+			const Quat          q = Mul(FromRotationVector({ 0.0f, 0.0f, static_cast<float>(a_pose.yaw) }), FromRotationVector(turn));
 			const RE::NiMatrix3 R = ToMatrix(q);
-			const RE::NiPoint3  drop{ 0.0f, 0.0f, static_cast<float>(-a_pose.heave * kUnits) };
+			const RE::NiPoint3  drop = RE::NiPoint3{ 0.0f, 0.0f, static_cast<float>(-a_pose.heave * kUnits) } +
+			                          a_f.axisU * static_cast<float>(a_pose.surge * kUnits) + a_f.axisV * static_cast<float>(a_pose.sway * kUnits);
 			auto                moved = [&](const RE::NiTransform& a_rest) {
                 RE::NiTransform w = a_rest;
                 w.rotate = R * a_rest.rotate;
@@ -456,6 +482,22 @@ namespace Floaters
 				UpdateNode(fx.node.get());
 			}
 			for (auto& r : a_f.riders) {
+				if (!r.gone && r.tether) {
+					// turned about its far end so the tied end goes where that point of the boat went (and stretched or
+					// shortened the little that takes)
+					const RE::NiPoint3 from = r.tied - r.anchor;
+					const RE::NiPoint3 to = R * (r.tied - a_f.pivot) + a_f.pivot + drop - r.anchor;
+					const float        len = Length(from);
+					const float        stretch = len > 1.0f ? std::clamp(Length(to) / len, 0.95f, 1.05f) : 1.0f;
+					const RE::NiMatrix3 T = ToMatrix(FromTo(from, to));
+					RE::NiTransform     w = r.restWorld;
+					w.rotate = T * r.restWorld.rotate;
+					w.translate = (T * (r.restWorld.translate - r.anchor)) * stretch + r.anchor;
+					w.scale = r.restWorld.scale * stretch;
+					SetLocalFor(r.root.get(), w);
+					UpdateNode(r.root.get());
+					continue;
+				}
 				if (!r.gone) {
 					if (Disturbed(r)) {
 						r.gone = true;  // knocked or grabbed: the physics has it now
@@ -625,13 +667,117 @@ namespace Floaters
 
 		// Things lying in or on the pieces (in the same cell): they ride along. Never people (they're weight), doors,
 		// other boats or floes, or anything bigger than the piece it would ride on.
+		// A rope (a model with a TetherWords word) with one end on a boat and the other off it: it's tied to the boat.
+		// Its ends are taken from its bounds: the middles of the two faces across its longest side.
+		std::optional<std::pair<Floater*, Rider>> TetherOf(RE::TESObjectREFR* a_rope, RE::NiAVObject* a_3D, const std::vector<Floater*>& a_pieces)
+		{
+			const auto& s = Settings::Get();
+			const auto  path = Lower(ModelOf(a_rope->GetBaseObject()));
+			if (path.empty() || std::none_of(s.tetherWords.begin(), s.tetherWords.end(), [&](const std::string& w) { return path.find(w) != std::string::npos; })) {
+				return std::nullopt;
+			}
+			const RE::NiPoint3 lo = a_rope->GetBoundMin(), hi = a_rope->GetBoundMax();
+			const float        size[3]{ hi.x - lo.x, hi.y - lo.y, hi.z - lo.z };
+			const int          k = size[0] >= size[1] && size[0] >= size[2] ? 0 : (size[1] >= size[2] ? 1 : 2);
+			if (size[k] < 30.0f) {
+				return std::nullopt;
+			}
+			RE::NiPoint3 e1 = (lo + hi) * 0.5f, e2 = e1;
+			(k == 0 ? e1.x : k == 1 ? e1.y : e1.z) = (k == 0 ? lo.x : k == 1 ? lo.y : lo.z);
+			(k == 0 ? e2.x : k == 1 ? e2.y : e2.z) = (k == 0 ? hi.x : k == 1 ? hi.y : hi.z);
+			const auto&  w = a_3D->world;
+			auto         toWorld = [&](const RE::NiPoint3& a_p) { return w.rotate * (a_p * w.scale) + w.translate; };
+			RE::NiPoint3 a = toWorld(e1), b = toWorld(e2);
+			if (Length(b - a) > 3000.0f) {
+				return std::nullopt;
+			}
+			for (auto* f : a_pieces) {
+				if (f->kind != Kind::kBoat) {
+					continue;
+				}
+				const auto& hull = f->sim.GetHull();
+				const float halfL = 0.5f * static_cast<float>(hull.length) * kUnits, halfB = 0.5f * static_cast<float>(hull.beam) * kUnits;
+				auto        onIt = [&](const RE::NiPoint3& a_p) {
+                    const RE::NiPoint3 d = a_p - f->pivot;
+                    return std::abs(Dot(d, f->axisU)) <= halfL + 30.0f && std::abs(Dot(d, f->axisV)) <= halfB + 30.0f && a_p.z > f->bottomZ - 80.0f &&
+                           a_p.z < f->topZ + 120.0f;
+				};
+				const bool aOn = onIt(a), bOn = onIt(b);
+				if (aOn == bOn) {
+					continue;  // both ends off it (not tied to it), or both on it (a coil lying in it: that rides)
+				}
+				Rider r;
+				r.handle = a_rope->GetHandle();
+				r.id = a_rope->GetFormID();
+				r.root = RE::NiPointer<RE::NiAVObject>(a_3D);
+				r.restLocal = a_3D->local;
+				r.restWorld = a_3D->world;
+				r.refPos = a_rope->GetPosition();
+				r.refAngle = a_rope->GetAngle();
+				r.tether = true;
+				r.tied = aOn ? a : b;
+				r.anchor = aOn ? b : a;
+				return std::pair{ f, std::move(r) };
+			}
+			return std::nullopt;
+		}
+
+		// How far out in open water a boat lies: the waves and drift it gets. Deep water all round, a little way out from
+		// it, is open; land near it on some sides, some of that. Moored (tied with a rope, or something solid right
+		// beside it: a dock, a jetty, another boat) it bobs half as much and barely drifts.
+		void OpenWater(Floater& a_f, RE::TESObjectREFR* a_ref, RE::TESObjectCELL* a_cell)
+		{
+			a_f.openWaves = a_f.openDrift = 0.0f;
+			const auto tes = RE::TES::GetSingleton();
+			if (a_f.kind != Kind::kBoat || !tes || !a_cell) {
+				return;
+			}
+			const float water = a_f.pivot.z;
+			const float out = a_f.radius + 300.0f;
+			int         deep = 0;
+			for (int k = 0; k < 8; ++k) {
+				const float        angle = static_cast<float>(k) * 0.25f * static_cast<float>(floatsim::kPi);
+				const RE::NiPoint3 p = a_f.pivot + RE::NiPoint3{ std::cos(angle) * out, std::sin(angle) * out, 0.0f };
+				if (float land = 0.0f; !tes->GetLandHeight(p, land) || land < water - 150.0f) {
+					++deep;
+				}
+			}
+			const float open = static_cast<float>(deep) / 8.0f;
+
+			bool moored = std::any_of(a_f.riders.begin(), a_f.riders.end(), [](const Rider& r) { return r.tether; });
+			if (!moored) {
+				std::unordered_set<RE::FormID> riders;
+				for (const auto& r : a_f.riders) {
+					riders.insert(r.id);
+				}
+				a_cell->ForEachReferenceInRange(a_f.pivot, a_f.radius + 600.0f, [&](RE::TESObjectREFR* a_other) {
+					if (!a_other || a_other == a_ref || a_other->IsDisabled() || a_other->IsDeleted() || a_other->IsActor() || riders.contains(a_other->GetFormID())) {
+						return RE::BSContainer::ForEachResult::kContinue;
+					}
+					const auto o3D = a_other->Get3D();
+					if (!o3D || o3D->worldBound.radius < 40.0f || Lower(ModelOf(a_other->GetBaseObject())).find("water") != std::string::npos) {
+						return RE::BSContainer::ForEachResult::kContinue;
+					}
+					const auto& bound = o3D->worldBound;
+					const float gap = std::sqrt(FlatDistanceSq(bound.center, a_f.pivot)) - bound.radius - a_f.radius;
+					if (gap < 80.0f && bound.center.z + bound.radius > water - 20.0f && bound.center.z - bound.radius < water + 300.0f && !BodiesUnder(o3D).empty()) {
+						moored = true;
+						return RE::BSContainer::ForEachResult::kStop;
+					}
+					return RE::BSContainer::ForEachResult::kContinue;
+				});
+			}
+			a_f.openWaves = open * (moored ? 0.5f : 1.0f);
+			a_f.openDrift = open * (moored ? 0.1f : 1.0f);
+		}
+
 		void FindRiders(RE::TESObjectREFR* a_ref, RE::TESObjectCELL* a_cell, std::vector<Floater*>& a_pieces)
 		{
 			if (!a_cell || a_pieces.empty()) {
 				return;
 			}
 			const auto  root = a_ref->Get3D();
-			const float reach = (root ? root->worldBound.radius : 0.0f) + 200.0f;
+			const float reach = (root ? root->worldBound.radius : 0.0f) + 1000.0f;  // a rope tied to it can reach a way off
 			std::unordered_set<RE::FormID> taken;
 			for (auto& [key, f] : g_floaters) {
 				for (const auto& r : f.riders) {
@@ -648,6 +794,15 @@ namespace Floaters
 					return RE::BSContainer::ForEachResult::kContinue;
 				}
 				const RE::NiPoint3 at = a_other->GetPosition();
+				if (const auto tether = TetherOf(a_other, other3D, a_pieces)) {
+					auto& [f, r] = *tether;
+					if (Settings::Get().debugLog) {
+						SKSE::log::info("  {:08X} {} is tied to {} piece {}: {:08X}", f->id, ModelOf(base), f->model, f->piece, r.id);
+					}
+					f->riders.push_back(std::move(r));
+					taken.insert(a_other->GetFormID());
+					return RE::BSContainer::ForEachResult::kContinue;
+				}
 				for (auto* f : a_pieces) {
 					const auto&        hull = f->sim.GetHull();
 					const RE::NiPoint3 d = at - f->pivot;
@@ -842,6 +997,9 @@ namespace Floaters
 				firstWhy = std::format("{} of them, the first {}", left, firstWhy);
 			}
 			FindRiders(a_ref, a_cell, added);
+			for (auto* f : added) {
+				OpenWater(*f, a_ref, a_cell);
+			}
 
 			RefEntry entry;
 			entry.handle = a_ref->GetHandle();
@@ -860,9 +1018,13 @@ namespace Floaters
 			SayOnce(model, pieces.size() > 1 ?
 			                   std::format("Floating: {} ({}, {} of its {} pieces, the first {:.1f} x {:.1f} m){}", model, KindName(a_kind), added.size(), pieces.size(),
 								   first.length, first.beam, firstWhy.empty() ? "" : std::format("; not {}", firstWhy)) :
-			                   std::format("Floating: {} ({}, {:.1f} x {:.1f} m, {:.1f} m deep, {:.0f} cm out of the water, hull {:.0f} kg){}", model, KindName(a_kind),
+			                   std::format("Floating: {} ({}, {:.1f} x {:.1f} m, {:.1f} m deep, {:.0f} cm out of the water, hull {:.0f} kg){}{}", model, KindName(a_kind),
 								   first.length, first.beam, first.height, first.freeboard * 100.0, added.front()->sim.HullMass(),
-								   riders ? std::format(", {} things riding in it", riders) : ""));
+								   riders ? std::format(", {} things riding in it", riders) : "",
+								   a_kind != Kind::kBoat ? "" :
+			                       added.front()->openWaves <= 0.0f                          ? ", by the shore (keeps still)" :
+			                       added.front()->openDrift < 0.5f * added.front()->openWaves ? std::format(", moored ({:.0f}% open water)", added.front()->openWaves * 200.0f) :
+			                                                                                   std::format(", {:.0f}% open water", added.front()->openWaves * 100.0f)));
 			return Added::kYes;
 		}
 
@@ -1148,7 +1310,12 @@ namespace Floaters
 				const bool  settled = !loaded && f.sim.Settled();
 				const float dist2 = FlatDistanceSq(a_from, f.pivot);
 				const bool  swell = s.swell && dist2 < swellRange2;
-				if (settled && !swell) {
+				// out in open water a boat bobs and drifts wherever it is in range (its drift slows to a stop while
+				// someone is on it, and picks up again once they're off)
+				const bool  open = s.boats && s.boatOpenWater > 0.0f && f.openWaves > 0.0f;
+				f.driftRate += ((loaded ? 0.0 : 1.0) - f.driftRate) * (std::min)(1.0, static_cast<double>(a_dt) * 1.5);
+				f.driftClock += static_cast<double>(a_dt) * f.driftRate;
+				if (settled && !swell && !open) {
 					if (f.moved) {
 						Restore(f);
 					}
@@ -1159,8 +1326,19 @@ namespace Floaters
 					continue;
 				}
 				floatsim::Swell sw{};
+				sw.phase = f.phase;
 				if (swell) {
-					sw = { s.swellHeight / 100.0, s.swellTilt * kDeg, f.phase };
+					sw.height = s.swellHeight / 100.0;
+					sw.tilt = s.swellTilt * kDeg;
+				}
+				if (open) {
+					const double waves = static_cast<double>(s.boatOpenWater) * f.openWaves;
+					const double drift = static_cast<double>(s.boatOpenWater) * f.openDrift;
+					sw.bob = 0.06 * waves;
+					sw.rock = 3.0 * kDeg * waves;
+					sw.swing = 0.25 * drift;
+					sw.turn = 3.0 * kDeg * drift;
+					sw.driftTime = f.driftClock;
 				}
 				f.shown = f.sim.Shown(g_time, sw);
 				// The collision moves too when someone is on it, it's still moving from someone, or you could step on

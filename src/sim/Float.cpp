@@ -107,7 +107,7 @@ namespace floatsim
 		const double L = _hull.length;
 		const double B = _hull.beam;
 		const double H = _hull.height;
-		const double G = (std::max)(_params.strength, 0.0);
+		const double G = (std::max)(_params.strength, 0.0) * SizeFalloff();
 
 		double sumM = 0.0, sumMu = 0.0, sumMv = 0.0, sumMh = 0.0, rollI = 0.0, pitchI = 0.0;
 		for (int i = 0; i < a_count; ++i) {
@@ -204,15 +204,31 @@ namespace floatsim
 		const double L = _hull.length;
 		const double B = _hull.beam;
 
+		const double longest = (std::max)(L, B);
+		const double w = 2.0 * kPi;
+		const double ph = a_swell.phase;
+		const double heaveSize = std::clamp(6.0 / longest, 0.2, 1.0);              // a long hull spans the waves
+		const double tiltSize = std::clamp(std::pow(6.0 / longest, 1.5), 0.05, 1.0);
 		if (a_swell.height > 0.0 || a_swell.tilt > 0.0) {
-			const double longest = (std::max)(L, B);
-			const double heaveAmp = a_swell.height * std::clamp(6.0 / longest, 0.2, 1.0);
-			const double tiltAmp = a_swell.tilt * std::clamp(std::pow(6.0 / longest, 1.5), 0.05, 1.0);
-			const double w = 2.0 * kPi;
-			const double ph = a_swell.phase;
+			const double heaveAmp = a_swell.height * heaveSize;
+			const double tiltAmp = a_swell.tilt * tiltSize;
 			p.heave += heaveAmp * (0.7 * std::sin(w * a_time / 5.3 + ph) + 0.3 * std::sin(w * a_time / 3.1 + 2.1 * ph));
 			p.roll += tiltAmp * std::sin(w * a_time / 4.7 + 1.3 * ph + 0.5);
 			p.pitch += tiltAmp * 0.6 * std::sin(w * a_time / 6.1 + 0.7 * ph + 1.9);
+		}
+		if (a_swell.bob > 0.0 || a_swell.rock > 0.0) {  // the waves out in open water: shorter and livelier
+			const double bobAmp = a_swell.bob * heaveSize;
+			const double rockAmp = a_swell.rock * tiltSize;
+			p.heave += bobAmp * (0.6 * std::sin(w * a_time / 4.3 + 0.9 * ph) + 0.4 * std::sin(w * a_time / 2.7 + 1.7 * ph + 0.8));
+			p.roll += rockAmp * (0.75 * std::sin(w * a_time / 3.7 + 1.1 * ph + 0.3) + 0.25 * std::sin(w * a_time / 2.3 + 0.4 * ph));
+			p.pitch += rockAmp * 0.45 * std::sin(w * a_time / 5.9 + 0.6 * ph + 2.4);
+		}
+		if (a_swell.swing > 0.0 || a_swell.turn > 0.0) {  // drifting about where it lies, slowly
+			const double t = a_swell.driftTime;
+			p.sway = a_swell.swing * (0.65 * std::sin(w * t / 11.3 + ph) + 0.35 * std::sin(w * t / 17.9 + 2.3 * ph));
+			p.surge = 0.5 * a_swell.swing * std::sin(w * t / 13.7 + 0.6 * ph + 1.2);
+			p.yaw = a_swell.turn * std::clamp(10.0 / longest, 0.3, 1.0) *
+			        (0.7 * std::sin(w * t / 15.1 + 1.4 * ph) + 0.3 * std::sin(w * t / 23.7 + 0.3 * ph + 0.9));
 		}
 
 		// no further than maxTilt either way
@@ -246,6 +262,15 @@ namespace floatsim
 			p.heave = -SoftLimit(-p.heave, (std::max)(0.5 * _hull.freeboard, 0.05));
 		}
 		return p;
+	}
+
+	double Floater::SizeFalloff() const
+	{
+		const double longest = (std::max)(_hull.length, _hull.beam);
+		if (_hull.kind != Kind::kBoat || !(_params.fullLength > 0.0) || longest <= _params.fullLength) {
+			return 1.0;
+		}
+		return _params.fullLength / longest;
 	}
 
 	double Floater::DropLimit() const

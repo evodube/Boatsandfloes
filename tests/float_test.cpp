@@ -1,0 +1,325 @@
+// Hearthfloat - boats and ice floes that react to your weight.
+// Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
+//
+// The float physics on its own: g++ -std=c++20 -O2 tests/float_test.cpp src/sim/Float.cpp && ./a.out
+#include "../src/sim/Float.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+
+using namespace floatsim;
+
+namespace
+{
+	int g_failed = 0;
+
+	void Check(bool a_ok, const char* a_what)
+	{
+		std::printf("%s  %s\n", a_ok ? "ok  " : "FAIL", a_what);
+		if (!a_ok) {
+			++g_failed;
+		}
+	}
+
+	double Deg(double a_rad) { return a_rad * 180.0 / kPi; }
+	double Rad(double a_deg) { return a_deg * kPi / 180.0; }
+
+	// the defaults the plugin ships with
+	Params BoatParams()
+	{
+		Params p;
+		p.strength = 1.5;
+		p.maxTilt = Rad(15.0);
+		p.edgeFraction = 0.65;
+		p.heaveDamping = 0.3;
+		p.rockDamping = 0.12;
+		p.landing = 1.5;
+		return p;
+	}
+
+	Params IceParams()
+	{
+		Params p;
+		p.strength = 5.0;
+		p.maxTilt = Rad(22.0);
+		p.awash = 0.12;
+		p.heaveDamping = 0.35;
+		p.rockDamping = 0.25;
+		p.landing = 1.5;
+		return p;
+	}
+
+	Hull Rowboat() { return { Kind::kBoat, 4.5, 1.5, 0.9, 0.45 }; }
+	Hull SmallFloe() { return { Kind::kIce, 3.0, 2.5, 0.8, 0.3 }; }
+	Hull MediumFloe() { return { Kind::kIce, 6.0, 4.5, 1.0, 0.35 }; }
+	Hull LargeFloe() { return { Kind::kIce, 12.0, 9.0, 1.5, 0.4 }; }
+
+	// runs a_seconds with the same loads, returns the largest |value| each way seen and the end pose
+	struct Run
+	{
+		Pose end;
+		double maxHeave = 0.0;
+		double maxRoll = 0.0;
+		double maxPitch = 0.0;
+		bool   finite = true;
+	};
+
+	Run Simulate(Floater& a_f, const std::vector<Load>& a_loads, double a_seconds, double a_dt = 1.0 / 60.0)
+	{
+		Run r;
+		for (double t = 0.0; t < a_seconds; t += a_dt) {
+			a_f.Step(a_dt, a_loads.data(), static_cast<int>(a_loads.size()));
+			const Pose& p = a_f.Raw();
+			r.finite = r.finite && std::isfinite(p.heave) && std::isfinite(p.roll) && std::isfinite(p.pitch);
+			r.maxHeave = std::fmax(r.maxHeave, std::fabs(p.heave));
+			r.maxRoll = std::fmax(r.maxRoll, std::fabs(p.roll));
+			r.maxPitch = std::fmax(r.maxPitch, std::fabs(p.pitch));
+		}
+		r.end = a_f.Raw();
+		return r;
+	}
+
+	Floater Make(const Hull& a_h, const Params& a_p)
+	{
+		Floater f;
+		f.Setup(a_h, a_p);
+		return f;
+	}
+
+	double Near(double a, double b) { return std::fabs(a - b) <= 0.02 * std::fmax(std::fabs(b), 1e-6) + 1e-6; }
+}
+
+int main()
+{
+	// ---- at rest
+	{
+		Floater f = Make(Rowboat(), BoatParams());
+		Check(f.Settled(), "a new hull is settled");
+		const Run r = Simulate(f, {}, 5.0);
+		Check(r.maxHeave == 0.0 && r.maxRoll == 0.0 && r.maxPitch == 0.0, "nobody on it: it doesn't move");
+		Check(f.Settled(), "...and stays settled");
+	}
+
+	// ---- standing in the middle: sinks, doesn't tip; settles where the springs say
+	{
+		Floater f = Make(Rowboat(), BoatParams());
+		const std::vector<Load> loads{ { 0.0, 0.0, 90.0, 1.1 } };
+		const Run r = Simulate(f, loads, 10.0);
+		const Pose s = f.Static(0.0, 0.0, 90.0, 1.1);
+		Check(r.end.heave > 0.0, "standing in it sinks it");
+		Check(Near(r.end.heave, s.heave), "it settles at the static dip");
+		Check(std::fabs(r.end.roll) < 1e-9 && std::fabs(r.end.pitch) < 1e-9, "standing in the middle doesn't tip it");
+		Check(r.maxHeave > r.end.heave * 1.05, "stepping in dips past the rest point first (it bobs)");
+		Check(!f.Settled(), "with someone on it, it's never settled");
+	}
+
+	// ---- standing off the middle tips it towards your feet
+	{
+		Floater f = Make(Rowboat(), BoatParams());
+		Simulate(f, { { 0.0, 0.5, 90.0, 1.1 } }, 10.0);
+		Check(f.Raw().roll > 0.0 && std::fabs(f.Raw().pitch) < 1e-9, "standing on the +v side lowers the +v side");
+		Floater g = Make(Rowboat(), BoatParams());
+		Simulate(g, { { -1.5, 0.0, 90.0, 1.1 } }, 10.0);
+		Check(g.Raw().pitch < 0.0 && std::fabs(g.Raw().roll) < 1e-9, "standing at the -u end lowers the -u end");
+		Floater h = Make(Rowboat(), BoatParams());
+		Simulate(h, { { 1.0, -0.4, 90.0, 1.1 } }, 10.0);
+		Check(h.Raw().pitch > 0.0 && h.Raw().roll < 0.0, "standing at a corner tips it towards that corner");
+	}
+
+	// ---- heavier armour, more tip
+	{
+		const Hull h = SmallFloe();
+		const Floater f = Make(h, IceParams());
+		const double cloth = f.Static(0.0, 1.0, 75.0, 1.2).roll;
+		const double light = f.Static(0.0, 1.0, 75.0 + 15.0, 1.2).roll;
+		const double heavy = f.Static(0.0, 1.0, 75.0 + 55.0, 1.2).roll;
+		Check(cloth < light && light < heavy, "heavier armour tips it further");
+	}
+
+	// ---- small floes tip a lot, big ones barely
+	{
+		const double small = Make(SmallFloe(), IceParams()).Static(0.0, 0.9, 90.0, 1.2).roll;
+		const double medium = Make(MediumFloe(), IceParams()).Static(0.0, 1.8, 90.0, 1.2).roll;
+		const double large = Make(LargeFloe(), IceParams()).Static(0.0, 3.6, 90.0, 1.2).roll;
+		Check(small > 3.0 * medium && medium > 3.0 * large, "a small floe tips far more than a big one (each at 3/4 of the way to its edge)");
+		Check(Deg(large) < 1.0, "a large floe barely moves (under a degree)");
+	}
+
+	// ---- landing on it
+	{
+		const std::vector<Load> loads{ { 0.0, 0.8, 90.0, 1.2 } };
+		// walking on: the weight comes over a moment, as the plugin hands it over
+		Floater stepped = Make(SmallFloe(), IceParams());
+		Run walk;
+		for (double t = 0.0; t < 4.0; t += 1.0 / 60.0) {
+			Load l = loads[0];
+			l.mass *= StepOnShare(t);
+			stepped.Step(1.0 / 60.0, &l, 1);
+			walk.maxRoll = std::fmax(walk.maxRoll, std::fabs(stepped.Raw().roll));
+			walk.maxHeave = std::fmax(walk.maxHeave, std::fabs(stepped.Raw().heave));
+		}
+		Check(StepOnShare(0.0) == 0.0 && StepOnShare(1.0) == 1.0 && StepOnShare(0.1) > 0.0, "walking on hands the weight over in a moment");
+		Floater jumped = Make(SmallFloe(), IceParams());
+		jumped.Step(1.0 / 60.0, loads.data(), 1);
+		jumped.Impact(0.0, 0.8, 90.0, 4.0);
+		const Run jump = Simulate(jumped, loads, 4.0);
+		std::printf("      (small floe, 90 kg at 0.8 m: walking on peaks at %.1f degrees and %.1f cm, jumping on at %.1f and %.1f)\n",
+			Deg(walk.maxRoll), walk.maxHeave * 100.0, Deg(jump.maxRoll), jump.maxHeave * 100.0);
+		Check(jump.maxRoll > walk.maxRoll * 1.3, "jumping onto it tips it further than walking on");
+		Check(jump.maxHeave > walk.maxHeave * 1.3, "...and sinks it further");
+		const Run later = Simulate(jumped, loads, 20.0);
+		const Pose s = jumped.Static(0.0, 0.8, 90.0, 1.2);
+		Check(Near(later.end.roll, s.roll) && Near(later.end.heave, s.heave), "after the landing it settles where standing would");
+		Floater calm = Make(SmallFloe(), IceParams());
+		calm.Step(1.0 / 60.0, loads.data(), 1);
+		calm.Impact(0.0, 0.8, 90.0, -3.0);
+		Floater still = Make(SmallFloe(), IceParams());
+		still.Step(1.0 / 60.0, loads.data(), 1);
+		Check(std::fabs(calm.Raw().heave - still.Raw().heave) < 1e-12, "moving upwards when you touch down is no impact");
+	}
+
+	// ---- stepping off: it bobs back and goes to sleep
+	{
+		Floater f = Make(Rowboat(), BoatParams());
+		Simulate(f, { { 0.3, 0.3, 120.0, 1.1 } }, 5.0);
+		Simulate(f, {}, 1.0);
+		Check(!f.Settled(), "just after stepping off it's still moving");
+		Simulate(f, {}, 40.0);
+		Check(f.Settled(), "a while after stepping off it's settled");
+	}
+
+	// ---- limits on what's shown
+	{
+		Params p = BoatParams();
+		p.strength = 20.0;  // absurd, to hit the limits
+		Floater f = Make(Rowboat(), p);
+		const Run r = Simulate(f, { { 2.0, 0.7, 300.0, 1.1 } }, 10.0);
+		Check(r.finite, "an absurd load stays finite");
+		const Pose shown = f.Shown(0.0, {});
+		const Hull h = f.GetHull();
+		const double sink = shown.heave + std::fabs(shown.roll) * h.beam / 2 + std::fabs(shown.pitch) * h.length / 2;
+		Check(sink <= p.edgeFraction * h.freeboard + 1e-9, "the low gunwale never goes past its share of the freeboard");
+		Check(std::fabs(shown.roll) <= p.maxTilt + 1e-9 && std::fabs(shown.pitch) <= p.maxTilt + 1e-9, "never tips past the max tilt");
+
+		Params q = IceParams();
+		q.strength = 30.0;
+		Floater g = Make(SmallFloe(), q);
+		Simulate(g, { { 1.4, 1.2, 300.0, 1.2 } }, 10.0);
+		const Pose gs = g.Shown(0.0, {});
+		const Hull gh = g.GetHull();
+		const double gsink = gs.heave + std::fabs(gs.roll) * gh.beam / 2 + std::fabs(gs.pitch) * gh.length / 2;
+		Check(gsink <= gh.freeboard + q.awash + 1e-9, "a floe's low edge goes no further under than Awash");
+		Check(gsink > gh.freeboard, "...but it does go under (awash) when overloaded");
+
+		Floater r2 = Make(Rowboat(), BoatParams());
+		Simulate(r2, { { 0.0, 0.0, 90.0, 1.1 } }, 0.1);
+		const Pose small = r2.Shown(0.0, {});
+		Check(std::fabs(small.heave - r2.Raw().heave) < 1e-12, "small movements are shown exactly as simulated");
+	}
+
+	// ---- swell
+	{
+		Floater f = Make(Rowboat(), BoatParams());
+		Swell s{ 0.012, Rad(0.8), 1.7 };
+		double lo = 0.0, hi = 0.0;
+		for (double t = 0.0; t < 30.0; t += 0.05) {
+			const Pose p = f.Shown(t, s);
+			lo = std::fmin(lo, p.heave);
+			hi = std::fmax(hi, p.heave);
+		}
+		Check(hi > 0.005 && lo < -0.005 && hi < 0.02, "the swell rocks a resting boat by about a centimetre");
+		Floater big = Make(LargeFloe(), IceParams());
+		double bigHi = 0.0;
+		for (double t = 0.0; t < 30.0; t += 0.05) {
+			bigHi = std::fmax(bigHi, std::fabs(big.Shown(t, s).roll));
+		}
+		Check(bigHi < Rad(0.2), "a large floe hardly rocks in the swell");
+	}
+
+	// ---- stability
+	{
+		Floater f = Make({ Kind::kIce, 0.9, 0.8, 0.4, 0.15 }, IceParams());
+		const Run r = Simulate(f, { { 0.4, 0.35, 160.0, 1.3 } }, 30.0);
+		Check(r.finite && r.maxRoll <= 1.5 * IceParams().maxTilt + 1e-9, "a heavy body on a tiny floe stays stable (it stops at the limit)");
+		Simulate(f, {}, 30.0);
+		Check(f.Settled(), "...and once they're off, it rights itself");
+		Floater g = Make(Rowboat(), BoatParams());
+		const Run big = Simulate(g, { { 0.5, 0.5, 120.0, 1.1 } }, 10.0, 0.25);
+		Check(big.finite && Near(big.end.roll, g.Static(0.5, 0.5, 120.0, 1.1).roll), "a 4 fps frame rate still settles right");
+	}
+
+	// ---- soft limit
+	{
+		bool mono = true, bounded = true;
+		double prev = -1.0;
+		for (double x = 0.0; x < 10.0; x += 0.01) {
+			const double y = SoftLimit(x, 1.0);
+			mono = mono && y >= prev;
+			bounded = bounded && y <= 1.0;
+			prev = y;
+		}
+		Check(mono && bounded, "the soft limit rises steadily and never passes the limit");
+		Check(SoftLimit(0.5, 1.0) == 0.5 && SoftLimit(-0.5, 1.0) == -0.5, "...and leaves small values alone");
+		Check(std::fabs(SoftLimit(0.6001, 1.0) - 0.6001) < 1e-6, "...with no step at the knee");
+	}
+
+	// ---- the numbers, for tuning the defaults
+	{
+		struct Case { const char* name; Hull hull; Params params; double edge; };
+		const Case cases[] = {
+			{ "rowboat 4.5 x 1.5 m", Rowboat(), BoatParams(), 0.5 },
+			{ "small floe 3 x 2.5 m", SmallFloe(), IceParams(), 1.0 },
+			{ "medium floe 6 x 4.5 m", MediumFloe(), IceParams(), 2.0 },
+			{ "large floe 12 x 9 m", LargeFloe(), IceParams(), 4.0 },
+		};
+		std::printf("\n%-24s %-14s %8s %8s %9s %8s %8s\n", "hull", "who", "dip cm", "tilt", "shown", "period", "landing");
+		for (const auto& c : cases) {
+			for (const auto& [who, kg] : { std::pair{ "no armour", 75.0 }, std::pair{ "light armour", 92.0 }, std::pair{ "heavy armour", 131.0 } }) {
+				Floater f = Make(c.hull, c.params);
+				const Pose s = f.Static(0.0, c.edge, kg, 0.5 * c.hull.freeboard + 1.0);
+				// roll period: count zero crossings after a push
+				Floater p = Make(c.hull, c.params);
+				const std::vector<Load> none;
+				p.Step(1.0 / 120.0, none.data(), 0);
+				p.Impact(0.0, c.edge, kg, 2.0);
+				double t = 0.0, last = 0.0, first = -1.0, second = -1.0;
+				double prevRoll = 0.0;
+				while (t < 20.0 && second < 0.0) {
+					p.Step(1.0 / 240.0, none.data(), 0);
+					t += 1.0 / 240.0;
+					const double r = p.Raw().roll;
+					if (prevRoll > 0.0 && r <= 0.0) {
+						if (first < 0.0) {
+							first = t;
+						} else {
+							second = t;
+						}
+					}
+					prevRoll = r;
+					last = t;
+				}
+				(void)last;
+				// landing from a normal jump (about 4 m/s)
+				Floater j = Make(c.hull, c.params);
+				const std::vector<Load> me{ { 0.0, c.edge, kg, 0.5 * c.hull.freeboard + 1.0 } };
+				j.Step(1.0 / 60.0, me.data(), 1);
+				j.Impact(0.0, c.edge, kg, 4.0);
+				double peak = 0.0;
+				for (double u = 0.0; u < 4.0; u += 1.0 / 60.0) {
+					j.Step(1.0 / 60.0, me.data(), 1);
+					peak = std::fmax(peak, std::fabs(j.Shown(0.0, {}).roll));
+				}
+				Floater shownF = Make(c.hull, c.params);
+				Simulate(shownF, me, 20.0);
+				std::printf("%-24s %-14s %8.1f %7.1f° %8.1f° %7.2fs %7.1f°\n", c.name, who, s.heave * 100.0, Deg(s.roll),
+					Deg(shownF.Shown(0.0, {}).roll), second > 0.0 ? second - first : 0.0, Deg(peak));
+			}
+		}
+		std::printf("(%s: standing %s from the middle, across the beam; dip is standing in the middle)\n\n", "tilt", "at 'edge'");
+	}
+
+	std::printf("%s\n", g_failed ? "SOME TESTS FAILED" : "all tests passed");
+	return g_failed ? EXIT_FAILURE : EXIT_SUCCESS;
+}

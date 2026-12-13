@@ -1,0 +1,261 @@
+// Hearthfloat - boats and ice floes that react to your weight.
+// Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
+#include "Float.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace floatsim
+{
+	namespace
+	{
+		// The shape of each kind of hull, compared with the box its bounds make.
+		struct Shape
+		{
+			double waterplane;  // Cw: how much of the box's footprint sits in the water at the waterline
+			double moment;      // Ci: ...and its second moment
+			double heaveSoft;   // a boat's hull is narrower at the waterline than at the gunwale: it sinks more easily
+			double addedHeave;  // the water that moves with it, as a share of its own mass
+			double addedRock;
+		};
+
+		constexpr Shape kBoatShape{ 0.70, 0.50, 0.60, 1.0, 2.0 };
+		constexpr Shape kIceShape{ 0.75, 0.55, 1.00, 1.0, 0.5 };
+
+		constexpr double kIceDensity = 917.0;       // kg/m^3
+		constexpr double kBoatMassPerArea = 20.0;   // kg per m^2 of the box seen from above: a 4.5 x 1.5 m rowboat is 135 kg
+		constexpr double kMaxStep = 1.0 / 120.0;    // longest physics step (s)
+		constexpr double kMinStiffness = 0.3;       // people standing high never take away more than this much of it
+		constexpr double kMaxFallSpeed = 15.0;      // m/s
+
+		const Shape& ShapeOf(Kind a_kind) { return a_kind == Kind::kIce ? kIceShape : kBoatShape; }
+
+		// one degree of freedom, semi-implicit Euler
+		void Integrate(double& a_x, double& a_v, double a_force, double a_k, double a_inertia, double a_zeta, double a_h)
+		{
+			const double c = 2.0 * a_zeta * std::sqrt(a_k * a_inertia);
+			const double a = (a_force - a_k * a_x - c * a_v) / a_inertia;
+			a_v += a * a_h;
+			a_x += a_v * a_h;
+		}
+	}
+
+	double SoftLimit(double a_x, double a_limit)
+	{
+		if (!(a_limit > 0.0)) {
+			return 0.0;
+		}
+		const double a = std::abs(a_x);
+		const double knee = 0.6 * a_limit;
+		if (a <= knee) {
+			return a_x;
+		}
+		const double span = a_limit - knee;
+		const double r = knee + span * std::tanh((a - knee) / span);
+		return a_x < 0.0 ? -r : r;
+	}
+
+	double StepOnShare(double a_seconds)
+	{
+		constexpr double kStepOn = 0.5;
+		const double     x = std::clamp(a_seconds / kStepOn, 0.0, 1.0);
+		return x * x * (3.0 - 2.0 * x);
+	}
+
+	void Floater::Setup(const Hull& a_hull, const Params& a_params)
+	{
+		_hull = a_hull;
+		_hull.length = (std::max)(_hull.length, 0.3);
+		_hull.beam = (std::max)(_hull.beam, 0.3);
+		_hull.height = (std::max)(_hull.height, 0.1);
+		_hull.freeboard = (std::max)(_hull.freeboard, 0.05);
+		_params = a_params;
+
+		const Shape& s = ShapeOf(_hull.kind);
+		const double L = _hull.length;
+		const double B = _hull.beam;
+		if (_hull.kind == Kind::kIce) {
+			const double thickness = std::clamp(_hull.height, 0.3, 2.0);
+			_mass = kIceDensity * s.waterplane * L * B * thickness;
+		} else {
+			_mass = kBoatMassPerArea * L * B;
+		}
+		const double rg = kWaterDensity * kGravity;
+		_kh = rg * s.heaveSoft * s.waterplane * L * B;
+		_kr = rg * s.moment * L * B * B * B / 12.0;
+		_kp = rg * s.moment * B * L * L * L / 12.0;
+		Reset();
+		const Terms t = Compute(nullptr, 0);
+		_lastMh = t.mh;
+		_lastIr = t.ir;
+		_lastIp = t.ip;
+	}
+
+	void Floater::SetParams(const Params& a_params) { _params = a_params; }
+
+	void Floater::Reset()
+	{
+		_pose = {};
+		_vel = {};
+		_loaded = false;
+	}
+
+	Floater::Terms Floater::Compute(const Load* a_loads, int a_count) const
+	{
+		const Shape& s = ShapeOf(_hull.kind);
+		const double L = _hull.length;
+		const double B = _hull.beam;
+		const double H = _hull.height;
+		const double G = (std::max)(_params.strength, 0.0);
+
+		double sumM = 0.0, sumMu = 0.0, sumMv = 0.0, sumMh = 0.0, rollI = 0.0, pitchI = 0.0;
+		for (int i = 0; i < a_count; ++i) {
+			const Load& l = a_loads[i];
+			const double m = (std::max)(l.mass, 0.0);
+			sumM += m;
+			sumMu += m * l.u;
+			sumMv += m * l.v;
+			sumMh += m * (std::max)(l.height, 0.0);
+			rollI += m * (l.v * l.v + l.height * l.height);
+			pitchI += m * (l.u * l.u + l.height * l.height);
+		}
+
+		Terms t{};
+		t.kh = _kh;
+		// standing high up takes stiffness away (m g h each); `strength` scales what the weight pushes with, not this,
+		// so a stronger effect tips further without making everything capsize
+		t.kr = (std::max)(_kr - kGravity * sumMh, kMinStiffness * _kr);
+		t.kp = (std::max)(_kp - kGravity * sumMh, kMinStiffness * _kp);
+		t.mh = _mass * (1.0 + s.addedHeave) + sumM;
+		t.ir = _mass * (B * B + H * H) / 12.0 * (1.0 + s.addedRock) + rollI;
+		t.ip = _mass * (L * L + H * H) / 12.0 * (1.0 + s.addedRock) + pitchI;
+		t.fh = G * kGravity * sumM;
+		t.mr = G * kGravity * sumMv;
+		t.mp = G * kGravity * sumMu;
+		return t;
+	}
+
+	void Floater::Impact(double a_u, double a_v, double a_mass, double a_fallSpeed)
+	{
+		const double fall = std::clamp(a_fallSpeed, 0.0, kMaxFallSpeed);
+		const double J = (std::max)(_params.strength, 0.0) * std::clamp(_params.landing, 0.0, 2.0) * (std::max)(a_mass, 0.0) * fall;
+		if (J <= 0.0) {
+			return;
+		}
+		_vel.heave += J / _lastMh;
+		_vel.roll += J * a_v / _lastIr;
+		_vel.pitch += J * a_u / _lastIp;
+		_loaded = true;
+	}
+
+	void Floater::Step(double a_dt, const Load* a_loads, int a_count)
+	{
+		if (!(a_dt > 0.0)) {
+			return;
+		}
+		a_dt = (std::min)(a_dt, 0.25);
+		const Terms t = Compute(a_loads, a_count);
+		_lastMh = t.mh;
+		_lastIr = t.ir;
+		_lastIp = t.ip;
+		_loaded = a_count > 0;
+
+		// Past what's shown it hits a stop, like a hull whose deck has gone under: no further, and nothing carried on in
+		// that direction, so it comes straight back once the weight is off.
+		const double tiltStop = 1.5 * (std::max)(_params.maxTilt, 0.02);
+		const double sinkStop = 1.5 * DropLimit();
+		auto stop = [](double& a_x, double& a_v, double a_lo, double a_hi) {
+			if (a_x > a_hi) {
+				a_x = a_hi;
+				a_v = (std::min)(a_v, 0.0);
+			} else if (a_x < a_lo) {
+				a_x = a_lo;
+				a_v = (std::max)(a_v, 0.0);
+			}
+		};
+
+		const int    n = (std::max)(1, static_cast<int>(std::ceil(a_dt / kMaxStep)));
+		const double h = a_dt / n;
+		for (int i = 0; i < n; ++i) {
+			Integrate(_pose.heave, _vel.heave, t.fh, t.kh, t.mh, _params.heaveDamping, h);
+			Integrate(_pose.roll, _vel.roll, t.mr, t.kr, t.ir, _params.rockDamping, h);
+			Integrate(_pose.pitch, _vel.pitch, t.mp, t.kp, t.ip, _params.rockDamping, h);
+			stop(_pose.heave, _vel.heave, -_hull.freeboard, sinkStop);
+			stop(_pose.roll, _vel.roll, -tiltStop, tiltStop);
+			stop(_pose.pitch, _vel.pitch, -tiltStop, tiltStop);
+		}
+		// never let a runaway number reach the game
+		auto sane = [](double& a_x, double& a_v, double a_cap) {
+			if (!std::isfinite(a_x) || !std::isfinite(a_v)) {
+				a_x = 0.0;
+				a_v = 0.0;
+			}
+			a_x = std::clamp(a_x, -a_cap, a_cap);
+		};
+		sane(_pose.heave, _vel.heave, 5.0);
+		sane(_pose.roll, _vel.roll, 1.2);
+		sane(_pose.pitch, _vel.pitch, 1.2);
+	}
+
+	Pose Floater::Shown(double a_time, const Swell& a_swell) const
+	{
+		Pose p = _pose;
+		const double L = _hull.length;
+		const double B = _hull.beam;
+
+		if (a_swell.height > 0.0 || a_swell.tilt > 0.0) {
+			const double longest = (std::max)(L, B);
+			const double heaveAmp = a_swell.height * std::clamp(2.5 / longest, 0.2, 1.0);
+			const double tiltAmp = a_swell.tilt * std::clamp(3.0 / longest, 0.15, 1.0);
+			const double w = 2.0 * kPi;
+			const double ph = a_swell.phase;
+			p.heave += heaveAmp * (0.7 * std::sin(w * a_time / 5.3 + ph) + 0.3 * std::sin(w * a_time / 3.1 + 2.1 * ph));
+			p.roll += tiltAmp * std::sin(w * a_time / 4.7 + 1.3 * ph + 0.5);
+			p.pitch += tiltAmp * 0.6 * std::sin(w * a_time / 6.1 + 0.7 * ph + 1.9);
+		}
+
+		// no further than maxTilt either way
+		p.roll = SoftLimit(p.roll, _params.maxTilt);
+		p.pitch = SoftLimit(p.pitch, _params.maxTilt);
+
+		// the lowest corner: a boat's gunwale stays above the water, a floe's edge only just goes under
+		const double drop = DropLimit();
+		const double sink = p.heave + std::abs(p.roll) * B * 0.5 + std::abs(p.pitch) * L * 0.5;
+		if (sink > 1e-9) {
+			const double limited = SoftLimit(sink, drop);
+			if (limited < sink) {
+				const double s = limited / sink;
+				p.heave *= s;
+				p.roll *= s;
+				p.pitch *= s;
+			}
+		}
+
+		// bobbing back up: never more than half its freeboard out of the water
+		if (p.heave < 0.0) {
+			p.heave = -SoftLimit(-p.heave, (std::max)(0.5 * _hull.freeboard, 0.05));
+		}
+		return p;
+	}
+
+	double Floater::DropLimit() const
+	{
+		return _hull.kind == Kind::kIce ? _hull.freeboard + (std::max)(_params.awash, 0.0) :
+		                                  std::clamp(_params.edgeFraction, 0.05, 1.0) * _hull.freeboard;
+	}
+
+	bool Floater::Settled() const
+	{
+		constexpr double kPos = 1e-4;  // 0.1 mm, 0.006 degrees
+		constexpr double kVel = 1e-3;
+		return !_loaded && std::abs(_pose.heave) < kPos && std::abs(_pose.roll) < kPos && std::abs(_pose.pitch) < kPos &&
+		       std::abs(_vel.heave) < kVel && std::abs(_vel.roll) < kVel && std::abs(_vel.pitch) < kVel;
+	}
+
+	Pose Floater::Static(double a_u, double a_v, double a_mass, double a_height) const
+	{
+		const Load  l{ a_u, a_v, a_mass, a_height };
+		const Terms t = Compute(&l, 1);
+		return { t.fh / t.kh, t.mr / t.kr, t.mp / t.kp };
+	}
+}

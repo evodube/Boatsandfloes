@@ -1,0 +1,35 @@
+Hearthfloat - boats and ice floes that react to your weight
+by evodube
+
+Step into a rowboat and it dips and tilts towards your feet. Jump onto a small ice floe and it tips, further the
+heavier your armour. Big floes barely move; walk to the edge of a small one and it goes awash under you.
+
+- Every rowboat and ice floe that's really floating: upright, in the water, not resting on the ground. Beached boats,
+  wrecks and icebergs stay put. Modded boats and floes are found by their model's name, with nothing to set up.
+- What you weigh is your body plus your worn armour, shield and weapons: a full set of Daedric adds over 50 kg,
+  leather about 7. Your pack can count too (off by default).
+- Followers, NPCs and creatures standing on them weigh them down too: a horse on a floe, a follower in your boat.
+- Jumping onto one hits it harder than stepping on. It rocks, bobs and settles like a boat on water, and comes back
+  level when you step off.
+- Boats and floes near you rock gently in the swell, a centimetre or so (it can be turned off).
+- You stand on what you see: the boat's collision moves with it.
+- Only the model and its collision move. Where the game placed the boat or floe never changes, so nothing goes into
+  your save, and uninstalling leaves nothing behind.
+
+Requirements: SKSE64 and Address Library for SKSE Plugins. Works on SE 1.5.97, AE 1.6.x and 1.7.x (Steam and GOG).
+Not Skyrim VR.
+Optional: SKSE Menu Framework, for a settings page in game (every setting live, and what you weigh and how far what
+you stand on has sunk and tipped).
+
+Settings: Data\SKSE\Plugins\Hearthfloat.ini, or the SKSE Menu Framework page.
+  [Boats] / [Ice]  Strength      how much your weight does (boats 1.5, ice 5)
+                   MaxTilt       never tips further than this (boats 15, ice 22 degrees)
+                   Landing       how hard a jump lands
+  [Weight]         BodyMass, ArmorKgPerWeight, Carried
+  [Swell]          the gentle rocking, its height, tilt and range
+  [Models]         the words in a model's path that make it float (boat, floe), and the ones that don't
+
+Log: Documents\My Games\Skyrim Special Edition\SKSE\Hearthfloat.log. The first time you stand on each boat or floe it
+says how big it is, what you weigh, and how far it sinks and tips under you.
+
+License: GPL-3.0 (LICENSE.txt next to this file).

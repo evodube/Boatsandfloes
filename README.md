@@ -38,7 +38,8 @@ armour. Big floes barely move.
   at 1: Skyrim's rowboat is 9.7 m long, so the water alone would barely let it move), not the water. A boat longer than
   `FullLength` (10 m) takes that push less and less (twice as long, half), on top of what its own size does: a
   longboat barely dips under you. Ice floats as itself: each floe weighs what ice its size and thickness would and
-  bobs and rocks at the pace that gives it (3.5-4 s from side to side, as a real slab does), with nothing else
+  bobs and rocks at the pace that gives it (3.5-4 s from side to side, as a real slab does; one narrower than 6 m
+  quicker in proportion, a 3 m slab about 2 s), with nothing else
   scaled: a 3 m slab dips 15-26 cm and tips up to `MaxTilt` near its edge, a 6 m one sways 2-4 degrees, a 14 x 22 m
   one barely moves. Landing on a floe moving, or jumping off it, shoves it across the water with your momentum
   (times `Push`, 4 at 1: a 3.5 m slab slides about 20 cm); the water slows it and it drifts back over half a minute. Landing from a jump adds the fall's momentum; walking on hands the weight over in 0.3 seconds. A

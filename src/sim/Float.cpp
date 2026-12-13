@@ -348,7 +348,10 @@ namespace floatsim
 
 	double Floater::Speed2() const
 	{
-		const double s = std::clamp(_params.speed, 0.25, 4.0);
+		double s = std::clamp(_params.speed, 0.25, 4.0);
+		if (_hull.kind == Kind::kIce && _params.quickSize > 0.0) {
+			s *= std::clamp(_params.quickSize / (std::min)(_hull.length, _hull.beam), 1.0, 2.0);
+		}
 		return s * s;
 	}
 

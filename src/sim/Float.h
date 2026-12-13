@@ -63,6 +63,8 @@ namespace floatsim
 		double heaveShare{ 1.0 };    // the sinking takes this share of `strength` (the tipping all of it)
 		double speed{ 1.0 };         // how quickly it answers: its rocking and bobbing this many times faster than the
 		                             // water alone would have it (how far it goes is the same)
+		double quickSize{ 0.0 };     // m, ice: a floe narrower than this answers quicker, in proportion (half as wide,
+		                             // twice as quick, at most), how far it goes the same; 0: off
 		double push{ 0.0 };          // someone landing on it moving, or jumping off, shoves it across the water: their
 		                             // momentum times this (0: off); the water slows it and it drifts back in time
 		double pushRange{ 1.0 };     // m: the furthest it goes from where it lay (it eases in towards this)

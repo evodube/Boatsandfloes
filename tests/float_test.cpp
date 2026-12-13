@@ -52,6 +52,7 @@ namespace
 		p.landing = 2.0;
 		p.push = 4.0;
 		p.pushRange = 1.0;
+		p.quickSize = 6.0;
 		return p;
 	}
 

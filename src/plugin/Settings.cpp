@@ -273,6 +273,7 @@ namespace Settings
 			p.limitRise = true;
 			p.push = v.icePush * kIcePush;
 			p.pushRange = 1.0;
+			p.quickSize = 6.0;  // slabs narrower than 6 m answer quicker (a 3 m one twice as quick: 2 s side to side)
 			p.maxTilt = v.iceMaxTilt * kDeg;
 			p.awash = v.iceAwash / 100.0;
 			p.heaveDamping = v.iceHeaveDamping;

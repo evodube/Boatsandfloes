@@ -50,9 +50,9 @@ namespace
 		p.heaveShare = 0.15;
 		p.speed = 2.0;
 		p.limitRise = true;
-		p.heaveDamping = 0.07;
-		p.rockDamping = 0.15;
-		p.landing = 2.5;
+		p.heaveDamping = 0.15;
+		p.rockDamping = 0.25;
+		p.landing = 2.0;
 		return p;
 	}
 

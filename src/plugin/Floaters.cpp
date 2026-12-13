@@ -1070,10 +1070,10 @@ namespace Floaters
 					why("under the water");
 					continue;
 				}
-				// Resting on the ground: the land under it comes up to the water somewhere (a boat pulled up on a beach, a
-				// floe frozen onto the shore). A keel just touching a shallow bottom, or sunk into it a little as the game
-				// often places boats, still floats.
-				float highest = -1.0e9f;
+				// Resting on the ground: land rises out of the water somewhere under it (a boat pulled up on a beach, a
+				// floe frozen onto the shore), or the bottom comes right up to the water under its middle. A keel or one
+				// end over a shallow bottom, or sunk into it a little as the game often places boats, still floats.
+				float highest = -1.0e9f, middle = -1.0e9f;
 				if (tes) {
 					const float halfU = 0.45f * (hi.x - lo.x) * toUnits, halfV = 0.4f * (hi.y - lo.y) * toUnits;
 					for (const auto [fu, fv] : { std::pair{ 0.0f, 0.0f }, std::pair{ 1.0f, 0.0f }, std::pair{ -1.0f, 0.0f }, std::pair{ 0.9f, 1.0f }, std::pair{ 0.9f, -1.0f },
@@ -1081,11 +1081,18 @@ namespace Floaters
 						const RE::NiPoint3 p = centre + axisU * (fu * halfU) + axisV * (fv * halfV);
 						if (float land = 0.0f; tes->GetLandHeight(p, land)) {
 							highest = (std::max)(highest, land);
+							if (fu == 0.0f && fv == 0.0f) {
+								middle = land;
+							}
 						}
 					}
 				}
-				if (highest > water - 12.0f) {
-					why(highest > water ? "resting on the ground (on land above the water)" : "resting on the ground (the bottom comes up to the water under it)");
+				if (highest > water + 5.0f) {
+					why("resting on the ground (on land above the water)");
+					continue;
+				}
+				if (middle > water - 12.0f) {
+					why("resting on the ground (the bottom comes up to the water under its middle)");
 					continue;
 				}
 

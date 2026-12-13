@@ -32,7 +32,8 @@ lying in a boat rocks with it.
   your save, and uninstalling leaves nothing behind.
 
 Requirements: SKSE64 and Address Library for SKSE Plugins. Works on SE 1.5.97, AE 1.6.x and 1.7.x (Steam and GOG).
-Not Skyrim VR.
+Skyrim VR 1.4.15: SKSEVR and VR Address Library for SKSEVR instead (the SKSE Menu Framework page isn't available
+in VR; use the INI).
 Optional: SKSE Menu Framework, for a settings page in game (every setting live, and what you weigh and how far what
 you stand on has sunk and tipped).
 

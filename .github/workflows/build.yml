@@ -39,7 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: true   # CommonLibSSE-NG only: its own submodule (OpenVR) is for VR builds, which this isn't
+          submodules: recursive   # CommonLibSSE-NG and its own submodule (OpenVR), for the VR build
 
       - name: Restore vcpkg binary cache
         uses: actions/cache@v4

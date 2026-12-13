@@ -13,4 +13,7 @@
 namespace Split
 {
 	void Run();
+
+	// A file through the game's own file system (loose files, MO2's included, over archives): exactly its bytes.
+	std::optional<std::vector<std::uint8_t>> ReadGameFile(const std::string& a_path);
 }

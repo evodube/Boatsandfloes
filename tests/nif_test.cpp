@@ -435,6 +435,8 @@ int main(int argc, char** argv)
 		const auto rs = SplitIntoPieces(seams, seamsOut, 56.0f);
 		Check(rs.split && rs.pieces == 2, "parts of a slab whose edges nearly meet stay one slab");
 
+		Check(ModelTriangles(Field()).size() == 26, "a model's triangles can be read (two boxes and a sheet of slush: 26)");
+
 		File noCol = Field();
 		std::memcpy(noCol.blocks[0].data.data() + 4 + 4 + 4 + 4 + 4 + 52, "\xff\xff\xff\xff", 4);  // root collision: none
 		File nc;

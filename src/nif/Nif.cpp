@@ -431,6 +431,88 @@ namespace nif
 		}
 	}
 
+	std::vector<std::array<float, 9>> ModelTriangles(const File& a_file)
+	{
+		std::vector<std::array<float, 9>> out;
+		if (a_file.blocks.empty() || a_file.blocks[0].type.find("Node") == std::string::npos) {
+			return out;
+		}
+		struct Frame
+		{
+			double rot[9]{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+			double trans[3]{ 0, 0, 0 };
+			double scale{ 1.0 };
+		};
+		// a child's frame inside its parent's: p_parent = R (s p) + t
+		auto inside = [](const Frame& a_parent, const AV& a_av) {
+			Frame f;
+			for (int i = 0; i < 3; ++i) {
+				for (int j = 0; j < 3; ++j) {
+					double v = 0.0;
+					for (int k = 0; k < 3; ++k) {
+						v += a_parent.rot[3 * i + k] * a_av.rot[3 * k + j];
+					}
+					f.rot[3 * i + j] = v;
+				}
+			}
+			for (int i = 0; i < 3; ++i) {
+				double v = 0.0;
+				for (int k = 0; k < 3; ++k) {
+					v += a_parent.rot[3 * i + k] * a_av.trans[k];
+				}
+				f.trans[i] = a_parent.trans[i] + a_parent.scale * v;
+			}
+			f.scale = a_parent.scale * a_av.scale;
+			return f;
+		};
+		std::vector<std::pair<std::int32_t, Frame>> todo;
+		std::vector<bool>                           seen(a_file.blocks.size(), false);
+		try {
+			for (const auto c : ReadNode(a_file.blocks[0]).children) {
+				todo.push_back({ c, Frame{} });
+			}
+		} catch (const std::exception&) {
+			return out;
+		}
+		while (!todo.empty() && out.size() < 200000) {
+			const auto [i, parent] = todo.back();
+			todo.pop_back();
+			if (i < 0 || i >= static_cast<std::int32_t>(a_file.blocks.size()) || seen[i]) {
+				continue;
+			}
+			seen[i] = true;
+			const auto& b = a_file.blocks[i];
+			try {
+				if (b.type == "BSTriShape") {
+					const Shape s = ReadShape(b);
+					if (s.skin >= 0) {
+						continue;
+					}
+					const Frame f = inside(parent, s.av);
+					std::vector<std::array<float, 3>> pts(s.verts.size());
+					for (std::size_t v = 0; v < s.verts.size(); ++v) {
+						const auto p = Position(s.verts[v]);
+						for (int r = 0; r < 3; ++r) {
+							pts[v][r] = static_cast<float>(f.trans[r] + f.scale * (f.rot[3 * r] * p[0] + f.rot[3 * r + 1] * p[1] + f.rot[3 * r + 2] * p[2]));
+						}
+					}
+					for (const auto& t : s.tris) {
+						out.push_back({ pts[t[0]][0], pts[t[0]][1], pts[t[0]][2], pts[t[1]][0], pts[t[1]][1], pts[t[1]][2], pts[t[2]][0], pts[t[2]][1], pts[t[2]][2] });
+					}
+				} else if (b.type.find("Node") != std::string::npos) {
+					const Node  n = ReadNode(b);
+					const Frame f = inside(parent, n.av);
+					for (const auto c : n.children) {
+						todo.push_back({ c, f });
+					}
+				}
+			} catch (const std::exception&) {
+				// a block it doesn't understand: left out
+			}
+		}
+		return out;
+	}
+
 	std::uint64_t Hash(std::span<const std::uint8_t> a_data)
 	{
 		std::uint64_t h = 1469598103934665603ull;

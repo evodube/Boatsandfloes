@@ -3,6 +3,9 @@
 #include "Floaters.h"
 
 #include "Settings.h"
+#include "Split.h"
+
+#include "../nif/Nif.h"
 
 #include "../sim/Float.h"
 
@@ -684,46 +687,77 @@ namespace Floaters
 			return any;
 		}
 
-		// A boat's floor: where rays cast straight down onto its own collision first land (9 along it by 5 across), and
-		// how far above the water each sits at rest. Only its own bodies are hit, not what lies in it; points whose top
-		// is under the water at rest (outside the hull) are left out.
-		std::vector<floatsim::DryPoint> MeasureFloor(const std::vector<Body>& a_bodies, const RE::NiPoint3& a_pivot, const RE::NiPoint3& a_u, const RE::NiPoint3& a_v,
-			float a_halfL, float a_halfB, float a_top, float a_bottom)
+		// A boat's floor, as you see it: the top of its model (its floor, seats, gunwales) under 9 points along it by 5
+		// across, and how far above the water each sits at rest. Measured on the model's own triangles, read once per
+		// model from its file (never by casting rays through Havok: its ray code needs per-thread state the main thread
+		// doesn't have). Points whose top is under the water at rest (outside the hull) are left out.
+		std::unordered_map<std::string, std::shared_ptr<const std::vector<std::array<float, 9>>>> g_modelTriangles;
+
+		std::shared_ptr<const std::vector<std::array<float, 9>>> TrianglesOf(const std::string& a_model)
+		{
+			const auto key = Lower(a_model);
+			if (const auto it = g_modelTriangles.find(key); it != g_modelTriangles.end()) {
+				return it->second;
+			}
+			auto tris = std::make_shared<std::vector<std::array<float, 9>>>();
+			if (const auto data = Split::ReadGameFile("meshes\\" + a_model)) {
+				nif::File   file;
+				std::string why;
+				if (nif::Read(*data, file, why)) {
+					*tris = nif::ModelTriangles(file);
+				}
+			}
+			g_modelTriangles[key] = tris;
+			return tris;
+		}
+
+		std::vector<floatsim::DryPoint> MeasureFloor(const std::vector<std::array<float, 9>>& a_model, const RE::NiTransform& a_world, const RE::NiPoint3& a_pivot,
+			const RE::NiPoint3& a_u, const RE::NiPoint3& a_v, float a_halfL, float a_halfB)
 		{
 			std::vector<floatsim::DryPoint> points;
-			const float                     ws = RE::bhkWorld::GetWorldScale();
-			const float                     zFrom = a_top + 50.0f, zTo = a_bottom - 20.0f;
+			if (a_model.empty()) {
+				return points;
+			}
+			// the triangles where the boat lies, and their boxes seen from above
+			struct Tri
+			{
+				RE::NiPoint3 a, b, c;
+				float        lo[2], hi[2];
+			};
+			std::vector<Tri> tris;
+			tris.reserve(a_model.size());
+			for (const auto& t : a_model) {
+				Tri w{ a_world * RE::NiPoint3{ t[0], t[1], t[2] }, a_world * RE::NiPoint3{ t[3], t[4], t[5] }, a_world * RE::NiPoint3{ t[6], t[7], t[8] }, {}, {} };
+				w.lo[0] = (std::min)({ w.a.x, w.b.x, w.c.x });
+				w.hi[0] = (std::max)({ w.a.x, w.b.x, w.c.x });
+				w.lo[1] = (std::min)({ w.a.y, w.b.y, w.c.y });
+				w.hi[1] = (std::max)({ w.a.y, w.b.y, w.c.y });
+				tris.push_back(w);
+			}
 			for (int i = 0; i < 9; ++i) {
 				const float fu = -0.9f + 1.8f * static_cast<float>(i) / 8.0f;
 				for (int j = 0; j < 5; ++j) {
 					const float        fv = -0.85f + 1.7f * static_cast<float>(j) / 4.0f;
 					const RE::NiPoint3 at = a_pivot + a_u * (fu * a_halfL) + a_v * (fv * a_halfB);
-					const RE::NiPoint3 from = RE::NiPoint3{ at.x, at.y, zFrom } * ws, to = RE::NiPoint3{ at.x, at.y, zTo } * ws;
-					float              nearest = 1.0f;
-					for (const auto& b : a_bodies) {
-						const auto hkp = b.body->GetRigidBody();
-						const auto shape = hkp ? hkp->GetShape() : nullptr;
-						if (!shape) {
+					float              top = -1.0e9f;
+					for (const auto& t : tris) {
+						if (at.x < t.lo[0] || at.x > t.hi[0] || at.y < t.lo[1] || at.y > t.hi[1]) {
 							continue;
 						}
-						// into the shape's own space: the body's rotation undone about its position
-						const auto& bt = hkp->motion.motionState.transform;
-						auto        local = [&](const RE::NiPoint3& a_p) {
-                            const RE::NiPoint3 d = a_p - ToPoint(bt.translation);
-                            return RE::NiPoint3{ Dot(ToPoint(bt.rotation.col0), d), Dot(ToPoint(bt.rotation.col1), d), Dot(ToPoint(bt.rotation.col2), d) };
-						};
-						RE::hkpShapeRayCastInput in;
-						in.from = ToHk(local(from));
-						in.to = ToHk(local(to));
-						RE::hkpShapeRayCastOutput out;
-						out.Reset();
-						if (shape->CastRayImpl(in, out) && out.HasHit()) {
-							nearest = (std::min)(nearest, out.hitFraction);
+						const float d = (t.b.y - t.c.y) * (t.a.x - t.c.x) + (t.c.x - t.b.x) * (t.a.y - t.c.y);
+						if (std::abs(d) < 1e-6f) {
+							continue;  // seen edge-on from above
 						}
+						const float w1 = ((t.b.y - t.c.y) * (at.x - t.c.x) + (t.c.x - t.b.x) * (at.y - t.c.y)) / d;
+						const float w2 = ((t.c.y - t.a.y) * (at.x - t.c.x) + (t.a.x - t.c.x) * (at.y - t.c.y)) / d;
+						const float w3 = 1.0f - w1 - w2;
+						if (w1 < -1e-4f || w2 < -1e-4f || w3 < -1e-4f) {
+							continue;
+						}
+						top = (std::max)(top, w1 * t.a.z + w2 * t.b.z + w3 * t.c.z);
 					}
-					if (nearest < 1.0f) {
-						const float  z = zFrom + (zTo - zFrom) * nearest;
-						const double clearance = (z - a_pivot.z) / kUnits;
+					if (top > -1.0e8f) {
+						const double clearance = (top - a_pivot.z) / kUnits;
 						if (clearance > 0.01) {
 							points.push_back({ fu * a_halfL / kUnits, fv * a_halfB / kUnits, clearance });
 						}
@@ -1075,8 +1109,8 @@ namespace Floaters
 				f.topZ = top;
 				f.bottomZ = bottom;
 				f.sim.Setup({ a_kind, L, B, H, (top - water) / kUnits, (water - bottom) / kUnits }, Settings::ParamsFor(a_kind));
-				if (a_kind == Kind::kBoat) {  // keep the water out of it
-					f.sim.SetDryPoints(MeasureFloor(f.bodies, f.pivot, axisU, axisV, 0.5f * (hi.x - lo.x) * toUnits, 0.5f * (hi.y - lo.y) * toUnits, top, bottom));
+				if (a_kind == Kind::kBoat && node == root) {  // keep the water out of it
+					f.sim.SetDryPoints(MeasureFloor(*TrianglesOf(model), root->world, f.pivot, axisU, axisV, 0.5f * (hi.x - lo.x) * toUnits, 0.5f * (hi.y - lo.y) * toUnits));
 				}
 				f.phase = static_cast<double>(((f.id + 7919u * static_cast<std::uint32_t>(piece)) * 2654435761u) % 10000u) / 10000.0 * 2.0 * floatsim::kPi;
 

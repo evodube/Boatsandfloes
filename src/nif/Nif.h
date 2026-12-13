@@ -2,6 +2,7 @@
 // Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -59,4 +60,9 @@ namespace nif
 
 	// 64-bit FNV-1a, to know when a source mesh has changed
 	std::uint64_t Hash(std::span<const std::uint8_t> a_data);
+
+	// Every triangle of a model's opaque, unskinned shapes, in the model's own space (its root's frame, as the game
+	// places it: the root's own transform left out), as three corners of x, y, z. For measuring what's visible, such as
+	// a boat's floor. Shapes it can't read are skipped.
+	std::vector<std::array<float, 9>> ModelTriangles(const File& a_file);
 }

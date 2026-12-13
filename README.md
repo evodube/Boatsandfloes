@@ -41,9 +41,10 @@ armour. Big floes barely move.
   (a 3 m slab 9 degrees under someone near its edge, 6 m 7, 8 m 6), so small slabs never go straight over to
   `MaxTilt`. Floes sink by only 7% of that push (a few cm) and rock twice as fast as the water alone would have them
   (inertia divided by four: about 2 s from side to side, not 4), so they answer within a second. Landing from a jump adds the fall's momentum; walking on hands the weight over in 0.3 seconds. A
-  boat's low gunwale never goes under (`LowSide`), and **neither does its floor**: when a boat is found, 45 rays
-  are cast straight down onto its own collision (`hkpShape::CastRayImpl`, so crates in it don't count) to find how
-  high its floor, seats and deck sit above the water; whatever it does, the boat rides up just enough to keep every
+  boat's low gunwale never goes under (`LowSide`), and **neither does its floor**: when a boat is found, its model is read
+  once from its file and the top of its triangles found under 45 points (9 along, 5 across: its floor, seats and
+  gunwales as you see them; crates in it don't count) to know how high each sits above the water (not by casting rays
+  through Havok from the main thread: its ray code needs per-thread state only its own threads have, and crashes); whatever it does, the boat rides up just enough to keep every
   one of those points 2 cm out of the water, its tilt kept (the game draws water as one flat sheet, so a floor under
   it would fill with water); a floe's low edge may go under by `Awash`, and a thin floe (a sheet
   of ice on the water) never lifts an edge higher than it is deep. Neither tips past `MaxTilt`.

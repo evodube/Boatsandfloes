@@ -69,36 +69,6 @@ namespace Split
 			}
 		}
 
-		// a file through the game's own file system: loose files (MO2's included) over archives, as the game sees it
-		std::optional<std::vector<std::uint8_t>> ReadGameFile(const std::string& a_path)
-		{
-			RE::BSResourceNiBinaryStream stream(a_path);
-			if (!stream.good()) {
-				return std::nullopt;
-			}
-			if (!stream.stream) {
-				return std::nullopt;
-			}
-			// exactly the file's own bytes (its size from the stream), so the same mesh always hashes the same
-			const std::size_t total = stream.stream->totalSize;
-			if (total == 0 || total > (64u << 20)) {
-				return std::nullopt;
-			}
-			std::vector<std::uint8_t> data(total);
-			std::size_t               got = 0;
-			while (got < total) {
-				std::uint64_t n = 0;
-				if (stream.stream->DoRead(data.data() + got, total - got, n) != RE::BSResource::ErrorCode::kNone || n == 0) {
-					break;
-				}
-				got += static_cast<std::size_t>((std::min<std::uint64_t>)(n, total - got));
-			}
-			if (got != total) {
-				return std::nullopt;
-			}
-			return data;
-		}
-
 		bool WriteFile(const std::filesystem::path& a_path, const std::vector<std::uint8_t>& a_data)
 		{
 			std::error_code ec;
@@ -108,6 +78,35 @@ namespace Split
 			out.close();
 			return static_cast<bool>(out);
 		}
+	}
+
+	std::optional<std::vector<std::uint8_t>> ReadGameFile(const std::string& a_path)
+	{
+		RE::BSResourceNiBinaryStream stream(a_path);
+		if (!stream.good()) {
+			return std::nullopt;
+		}
+		if (!stream.stream) {
+			return std::nullopt;
+		}
+		// exactly the file's own bytes (its size from the stream), so the same mesh always hashes the same
+		const std::size_t total = stream.stream->totalSize;
+		if (total == 0 || total > (64u << 20)) {
+			return std::nullopt;
+		}
+		std::vector<std::uint8_t> data(total);
+		std::size_t               got = 0;
+		while (got < total) {
+			std::uint64_t n = 0;
+			if (stream.stream->DoRead(data.data() + got, total - got, n) != RE::BSResource::ErrorCode::kNone || n == 0) {
+				break;
+			}
+			got += static_cast<std::size_t>((std::min<std::uint64_t>)(n, total - got));
+		}
+		if (got != total) {
+			return std::nullopt;
+		}
+		return data;
 	}
 
 	void Run()

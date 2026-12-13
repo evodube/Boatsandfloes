@@ -261,6 +261,21 @@ namespace floatsim
 		if (p.heave < 0.0) {
 			p.heave = -SoftLimit(-p.heave, (std::max)(0.5 * _hull.freeboard, 0.05));
 		}
+
+		// Its floor stays out of the water: where a point of it would go under (or nearer than kDryMargin), the boat
+		// rides up just that much, easing in over the last kDryKnee. Its tilt stays as it is: it pivots on its low side.
+		if (!_dry.empty()) {
+			constexpr double kDryMargin = 0.02;
+			constexpr double kDryKnee = 0.03;
+			double           worst = -1.0e9;  // the deepest any point goes, past where it may go
+			for (const auto& d : _dry) {
+				worst = (std::max)(worst, p.heave + p.roll * d.v + p.pitch * d.u - (d.clearance - kDryMargin));
+			}
+			if (worst > -kDryKnee) {
+				const double eased = -kDryKnee + kDryKnee * std::tanh((worst + kDryKnee) / kDryKnee);
+				p.heave -= worst - eased;
+			}
+		}
 		return p;
 	}
 

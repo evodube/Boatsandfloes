@@ -328,6 +328,48 @@ int main()
 		Check(lngYaw < 0.5 * yaw && lngHeave < 0.5 * heave, "a longboat bobs and swings round less than a rowboat");
 	}
 
+	// ---- a boat's floor never goes under the water (the game would draw water in it)
+	{
+		std::vector<DryPoint> floor;
+		for (double u = -4.0; u <= 4.01; u += 1.0) {
+			for (double v = -1.0; v <= 1.01; v += 0.5) {
+				floor.push_back({ u, v, 0.06 + 0.05 * std::fabs(v) });  // 6 cm above the water down the middle, higher at the sides
+			}
+		}
+		Floater f = Make(Rowboat(), BoatParams());
+		f.SetDryPoints(floor);
+		Floater free = Make(Rowboat(), BoatParams());
+		const std::vector<Load> me{ { 3.5, 0.9, 131.0, 1.1 } };  // heavy armour, jumped in at a far corner
+		double worstDrop = -1.0, tilt = 0.0, freeWorst = -1.0;
+		Swell s{ 0.012, Rad(0.8), 0.4 };
+		s.bob = 0.06;
+		s.rock = Rad(3.0);
+		for (int i = 0; i < 600; ++i) {
+			const double t = i / 60.0;
+			f.Step(1.0 / 60.0, me.data(), 1);
+			free.Step(1.0 / 60.0, me.data(), 1);
+			if (i == 0) {
+				f.Impact(3.5, 0.9, 131.0, 4.5);
+				free.Impact(3.5, 0.9, 131.0, 4.5);
+			}
+			const Pose p = f.Shown(t, s), q = free.Shown(t, s);
+			for (const auto& d : floor) {
+				worstDrop = std::fmax(worstDrop, p.heave + p.roll * d.v + p.pitch * d.u - d.clearance);
+				freeWorst = std::fmax(freeWorst, q.heave + q.roll * d.v + q.pitch * d.u - d.clearance);
+			}
+			tilt = std::fmax(tilt, std::fabs(p.roll) + std::fabs(p.pitch));
+		}
+		std::printf("      (jumping into a corner in heavy armour: floor %.1f cm under the water without the check, %.1f cm above it with; tilts %.1f deg)\n",
+			freeWorst * 100.0, -worstDrop * 100.0, Deg(tilt));
+		Check(freeWorst > 0.0, "jumping into a rowboat's corner would put its floor under the water...");
+		Check(worstDrop < -0.005, "...but its floor stays out of the water");
+		Check(tilt > Rad(2.0), "...and it still tips");
+		Floater g = Make(Rowboat(), BoatParams());
+		g.SetDryPoints(floor);
+		const Pose rest = g.Shown(0.0, {});
+		Check(rest.heave == 0.0 && rest.roll == 0.0 && rest.pitch == 0.0, "at rest the floor check changes nothing");
+	}
+
 	// ---- stability
 	{
 		Floater f = Make({ Kind::kIce, 0.9, 0.8, 0.4, 0.15 }, IceParams());

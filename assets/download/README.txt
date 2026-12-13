@@ -20,6 +20,8 @@ lying in a boat rocks with it.
 - What you weigh is your body plus your worn armour, shield and weapons: a full set of Daedric adds over 50 kg,
   leather about 7. Your pack can count too (off by default).
 - Followers, NPCs and creatures standing on them weigh them down too: a horse on a floe, a follower in your boat.
+- A boat's floor never dips under the water, however you jump in: it rides up on its low side instead, so no water
+  shows inside it.
 - Jumping onto one hits it harder than stepping on. It rocks, bobs and settles like a boat on water, and comes back
   level when you step off.
 - Boats and floes near you rock gently in the swell, a centimetre or so (it can be turned off).

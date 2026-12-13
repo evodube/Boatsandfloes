@@ -2,6 +2,8 @@
 // Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
 #pragma once
 
+#include <vector>
+
 // How a floating boat or ice floe answers the weight on it: plain C++ with no game code, so it is tested on its own
 // (tests/float_test.cpp).
 //
@@ -97,6 +99,15 @@ namespace floatsim
 		                          // from under their feet)
 	};
 
+	// A point of a boat's floor (or deck, or a seat): where it is from the middle and how far above the water it sits at
+	// rest (m). The game draws water as one flat sheet, through any hull: a floor that goes under it fills with water.
+	struct DryPoint
+	{
+		double u{ 0.0 };
+		double v{ 0.0 };
+		double clearance{ 0.0 };
+	};
+
 	// Smoothly limits |a_x| to a_limit: unchanged below 60% of it, easing in towards it above.
 	double SoftLimit(double a_x, double a_limit);
 
@@ -105,6 +116,11 @@ namespace floatsim
 	public:
 		void Setup(const Hull& a_hull, const Params& a_params);
 		void SetParams(const Params& a_params);  // live settings changes
+
+		// Its floor, measured: what's shown then never puts any of it under the water (the boat rides up instead, its
+		// tilt kept).
+		void SetDryPoints(std::vector<DryPoint> a_points) { _dry = std::move(a_points); }
+		const std::vector<DryPoint>& DryPoints() const { return _dry; }
 
 		// Someone lands on it at (u, v) falling at a_fallSpeed m/s (positive downwards), after the Step that first
 		// carries their weight.
@@ -152,8 +168,9 @@ namespace floatsim
 		double _kh{ 1.0 };
 		double _kr{ 1.0 };
 		double _kp{ 1.0 };
-		Pose   _pose{};
-		Pose   _vel{};
+		Pose                  _pose{};
+		Pose                  _vel{};
+		std::vector<DryPoint> _dry;
 		// the inertia of the last step, for impacts
 		double _lastMh{ 1.0 };
 		double _lastIr{ 1.0 };

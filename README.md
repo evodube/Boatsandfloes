@@ -35,7 +35,11 @@ armour. Big floes barely move.
   at 1: Skyrim's rowboat is 9.7 m long and a 6 m slab weighs 40 tonnes), not the water, so the rocking stays at the
   hull's own pace. A boat longer than `FullLength` (10 m) takes that push less and less (twice as long, half), on
   top of what its own size does: a longboat barely dips under you. Landing from a jump adds the fall's momentum; walking on hands the weight over in half a second. A
-  boat's low gunwale never goes under (`LowSide`); a floe's low edge may go under by `Awash`, and a thin floe (a sheet
+  boat's low gunwale never goes under (`LowSide`), and **neither does its floor**: when a boat is found, 45 rays
+  are cast straight down onto its own collision (`hkpShape::CastRayImpl`, so crates in it don't count) to find how
+  high its floor, seats and deck sit above the water; whatever it does, the boat rides up just enough to keep every
+  one of those points 2 cm out of the water, its tilt kept (the game draws water as one flat sheet, so a floor under
+  it would fill with water); a floe's low edge may go under by `Awash`, and a thin floe (a sheet
   of ice on the water) never lifts an edge higher than it is deep. Neither tips past `MaxTilt`.
 - **Weight**: body mass by race size (`BodyMass` for people; a third for small creatures, five times for horses and
   bears, thirty for giants and dragons) times scale cubed, plus worn armour, shields and weapons in hand at

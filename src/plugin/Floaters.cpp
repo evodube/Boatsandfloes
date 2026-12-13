@@ -684,6 +684,55 @@ namespace Floaters
 			return any;
 		}
 
+		// A boat's floor: where rays cast straight down onto its own collision first land (9 along it by 5 across), and
+		// how far above the water each sits at rest. Only its own bodies are hit, not what lies in it; points whose top
+		// is under the water at rest (outside the hull) are left out.
+		std::vector<floatsim::DryPoint> MeasureFloor(const std::vector<Body>& a_bodies, const RE::NiPoint3& a_pivot, const RE::NiPoint3& a_u, const RE::NiPoint3& a_v,
+			float a_halfL, float a_halfB, float a_top, float a_bottom)
+		{
+			std::vector<floatsim::DryPoint> points;
+			const float                     ws = RE::bhkWorld::GetWorldScale();
+			const float                     zFrom = a_top + 50.0f, zTo = a_bottom - 20.0f;
+			for (int i = 0; i < 9; ++i) {
+				const float fu = -0.9f + 1.8f * static_cast<float>(i) / 8.0f;
+				for (int j = 0; j < 5; ++j) {
+					const float        fv = -0.85f + 1.7f * static_cast<float>(j) / 4.0f;
+					const RE::NiPoint3 at = a_pivot + a_u * (fu * a_halfL) + a_v * (fv * a_halfB);
+					const RE::NiPoint3 from = RE::NiPoint3{ at.x, at.y, zFrom } * ws, to = RE::NiPoint3{ at.x, at.y, zTo } * ws;
+					float              nearest = 1.0f;
+					for (const auto& b : a_bodies) {
+						const auto hkp = b.body->GetRigidBody();
+						const auto shape = hkp ? hkp->GetShape() : nullptr;
+						if (!shape) {
+							continue;
+						}
+						// into the shape's own space: the body's rotation undone about its position
+						const auto& bt = hkp->motion.motionState.transform;
+						auto        local = [&](const RE::NiPoint3& a_p) {
+                            const RE::NiPoint3 d = a_p - ToPoint(bt.translation);
+                            return RE::NiPoint3{ Dot(ToPoint(bt.rotation.col0), d), Dot(ToPoint(bt.rotation.col1), d), Dot(ToPoint(bt.rotation.col2), d) };
+						};
+						RE::hkpShapeRayCastInput in;
+						in.from = ToHk(local(from));
+						in.to = ToHk(local(to));
+						RE::hkpShapeRayCastOutput out;
+						out.Reset();
+						if (shape->CastRayImpl(in, out) && out.HasHit()) {
+							nearest = (std::min)(nearest, out.hitFraction);
+						}
+					}
+					if (nearest < 1.0f) {
+						const float  z = zFrom + (zTo - zFrom) * nearest;
+						const double clearance = (z - a_pivot.z) / kUnits;
+						if (clearance > 0.01) {
+							points.push_back({ fu * a_halfL / kUnits, fv * a_halfB / kUnits, clearance });
+						}
+					}
+				}
+			}
+			return points;
+		}
+
 		// Things lying in or on the pieces (in the same cell): they ride along. Never people (they're weight), doors,
 		// other boats or floes, or anything bigger than the piece it would ride on.
 		// A rope (a model with a TetherWords word) with one end on a boat and the other off it: it's tied to the boat.
@@ -862,6 +911,22 @@ namespace Floaters
 			});
 		}
 
+		std::string FloorNote(const Floater& a_f)
+		{
+			const auto& dry = a_f.sim.DryPoints();
+			if (a_f.kind != Kind::kBoat) {
+				return {};
+			}
+			if (dry.empty()) {
+				return ", no floor found (water may show in it when it dips)";
+			}
+			double lowest = 1e9;
+			for (const auto& d : dry) {
+				lowest = (std::min)(lowest, d.clearance);
+			}
+			return std::format(", its floor {:.0f} cm above the water at its lowest", lowest * 100.0);
+		}
+
 		Added TryAdd(RE::TESObjectREFR* a_ref, Kind a_kind, RE::TESObjectCELL* a_cell)
 		{
 			const auto root = a_ref->Get3D();
@@ -1010,6 +1075,9 @@ namespace Floaters
 				f.topZ = top;
 				f.bottomZ = bottom;
 				f.sim.Setup({ a_kind, L, B, H, (top - water) / kUnits, (water - bottom) / kUnits }, Settings::ParamsFor(a_kind));
+				if (a_kind == Kind::kBoat) {  // keep the water out of it
+					f.sim.SetDryPoints(MeasureFloor(f.bodies, f.pivot, axisU, axisV, 0.5f * (hi.x - lo.x) * toUnits, 0.5f * (hi.y - lo.y) * toUnits, top, bottom));
+				}
 				f.phase = static_cast<double>(((f.id + 7919u * static_cast<std::uint32_t>(piece)) * 2654435761u) % 10000u) / 10000.0 * 2.0 * floatsim::kPi;
 
 				// the whole model moves: the see-through parts lying on the water (a floe's slush ring) stay put
@@ -1066,9 +1134,10 @@ namespace Floaters
 			SayOnce(model, pieces.size() > 1 ?
 			                   std::format("Floating: {} ({}, {} of its {} pieces, the first {:.1f} x {:.1f} m){}", model, KindName(a_kind), added.size(), pieces.size(),
 								   first.length, first.beam, firstWhy.empty() ? "" : std::format("; not {}", firstWhy)) :
-			                   std::format("Floating: {} ({}, {:.1f} x {:.1f} m, {:.1f} m deep, {:.0f} cm out of the water, hull {:.0f} kg){}{}", model, KindName(a_kind),
+			                   std::format("Floating: {} ({}, {:.1f} x {:.1f} m, {:.1f} m deep, {:.0f} cm out of the water, hull {:.0f} kg){}{}{}", model, KindName(a_kind),
 								   first.length, first.beam, first.height, first.freeboard * 100.0, added.front()->sim.HullMass(),
 								   riders ? std::format(", {} things riding in it", riders) : "",
+								   FloorNote(*added.front()),
 								   a_kind != Kind::kBoat ? "" :
 			                       added.front()->openWaves <= 0.0f                          ? ", by the shore (keeps still)" :
 			                       added.front()->openDrift < 0.5f * added.front()->openWaves ? std::format(", moored ({:.0f}% open water)", added.front()->openWaves * 200.0f) :

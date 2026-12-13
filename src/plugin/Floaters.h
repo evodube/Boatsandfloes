@@ -2,6 +2,8 @@
 // Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
 #pragma once
 
+#include "../sim/Float.h"
+
 // The boats and ice floes floating near you, and everyone standing on them.
 //
 // Any static, movable static or activator whose model path has one of the [Models] words in it (boat, floe) is a
@@ -18,6 +20,9 @@ namespace Floaters
 {
 	// main thread, once a frame
 	void Update(float a_delta);
+
+	// whether a base object floats, and as what, by its model path ([Models] words)
+	std::optional<floatsim::Kind> KindOf(RE::TESBoundObject* a_base);
 
 	// main thread: puts everything back where it was and forgets it (before a game loads, or turned off)
 	void Reset();

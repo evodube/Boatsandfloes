@@ -52,6 +52,7 @@ namespace Settings
 		float                    maxLength = 30.0f;  // m: longer ones are left alone
 		float                    minLength = 0.8f;   // m: so are smaller ones
 		float                    maxPlacedTilt = 15.0f;  // degrees: one placed leaning more than this is beached or wrecked
+		bool                     splitFields = true;     // floe fields made of separate slabs get a copy split into one piece each
 
 		// [Debug]
 		bool debugLog = false;

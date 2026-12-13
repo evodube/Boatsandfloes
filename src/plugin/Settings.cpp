@@ -121,6 +121,7 @@ namespace Settings
 			a_fn("models.maxlength", a_v.maxLength);
 			a_fn("models.minlength", a_v.minLength);
 			a_fn("models.maxplacedtilt", a_v.maxPlacedTilt);
+			a_fn("models.splitfields", a_v.splitFields);
 
 			a_fn("debug.log", a_v.debugLog);
 		}

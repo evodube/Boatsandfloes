@@ -1,0 +1,934 @@
+// Hearthfloat - boats and ice floes that react to your weight.
+// Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
+#include "Nif.h"
+
+#include "Hull.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <unordered_map>
+
+namespace nif
+{
+	namespace
+	{
+		constexpr std::uint32_t kVersion = 0x14020007;
+		constexpr std::uint32_t kSkyrimSE = 100;
+		constexpr float         kHavokScale = 69.99f;          // game units per Havok unit in Skyrim's collision data
+		constexpr std::uint32_t kIceMaterial = 1560365355;     // SKY_HAV_MAT_ICE, when the mesh doesn't say
+		constexpr int           kMaxPieces = 400;
+
+		struct Bad : std::runtime_error
+		{
+			using std::runtime_error::runtime_error;
+		};
+
+		// ---- reading and writing little-endian data
+
+		class In
+		{
+		public:
+			In(std::span<const std::uint8_t> a_data, std::size_t a_pos = 0) :
+				_d(a_data), _p(a_pos) {}
+
+			template <class T>
+			T Get()
+			{
+				Need(sizeof(T));
+				T v;
+				std::memcpy(&v, _d.data() + _p, sizeof(T));
+				_p += sizeof(T);
+				return v;
+			}
+
+			std::vector<std::uint8_t> Bytes(std::size_t a_n)
+			{
+				Need(a_n);
+				std::vector<std::uint8_t> v(_d.begin() + _p, _d.begin() + _p + a_n);
+				_p += a_n;
+				return v;
+			}
+
+			std::string Sized()
+			{
+				const auto n = Get<std::uint32_t>();
+				Need(n);
+				std::string s(reinterpret_cast<const char*>(_d.data() + _p), n);
+				_p += n;
+				return s;
+			}
+
+			void        Skip(std::size_t a_n) { Need(a_n), _p += a_n; }
+			std::size_t Pos() const { return _p; }
+			std::size_t Left() const { return _d.size() - _p; }
+
+		private:
+			void Need(std::size_t a_n) const
+			{
+				if (_p + a_n > _d.size()) {
+					throw Bad("cut short");
+				}
+			}
+
+			std::span<const std::uint8_t> _d;
+			std::size_t                   _p;
+		};
+
+		class Out
+		{
+		public:
+			template <class T>
+			void Put(const T& a_v)
+			{
+				const auto* b = reinterpret_cast<const std::uint8_t*>(&a_v);
+				data.insert(data.end(), b, b + sizeof(T));
+			}
+			void Bytes(const std::vector<std::uint8_t>& a_b) { data.insert(data.end(), a_b.begin(), a_b.end()); }
+			void Sized(const std::string& a_s)
+			{
+				Put(static_cast<std::uint32_t>(a_s.size()));
+				data.insert(data.end(), a_s.begin(), a_s.end());
+			}
+
+			std::vector<std::uint8_t> data;
+		};
+
+		// ---- the blocks we take apart
+
+		// NiObjectNET + NiAVObject (Skyrim SE)
+		struct AV
+		{
+			std::int32_t              name{ -1 };
+			std::vector<std::int32_t> extra;
+			std::int32_t              controller{ -1 };
+			std::uint32_t             flags{ 14 };
+			float                     trans[3]{ 0, 0, 0 };
+			float                     rot[9]{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+			float                     scale{ 1.0f };
+			std::int32_t              collision{ -1 };
+		};
+
+		void ReadAV(In& a_in, AV& a_av)
+		{
+			a_av.name = a_in.Get<std::int32_t>();
+			const auto nex = a_in.Get<std::uint32_t>();
+			if (nex > 1000) {
+				throw Bad("bad extra data count");
+			}
+			a_av.extra.resize(nex);
+			for (auto& e : a_av.extra) {
+				e = a_in.Get<std::int32_t>();
+			}
+			a_av.controller = a_in.Get<std::int32_t>();
+			a_av.flags = a_in.Get<std::uint32_t>();
+			for (auto& t : a_av.trans) {
+				t = a_in.Get<float>();
+			}
+			for (auto& r : a_av.rot) {
+				r = a_in.Get<float>();
+			}
+			a_av.scale = a_in.Get<float>();
+			a_av.collision = a_in.Get<std::int32_t>();
+		}
+
+		void WriteAV(Out& a_out, const AV& a_av)
+		{
+			a_out.Put(a_av.name);
+			a_out.Put(static_cast<std::uint32_t>(a_av.extra.size()));
+			for (const auto e : a_av.extra) {
+				a_out.Put(e);
+			}
+			a_out.Put(a_av.controller);
+			a_out.Put(a_av.flags);
+			for (const auto t : a_av.trans) {
+				a_out.Put(t);
+			}
+			for (const auto r : a_av.rot) {
+				a_out.Put(r);
+			}
+			a_out.Put(a_av.scale);
+			a_out.Put(a_av.collision);
+		}
+
+		struct Node
+		{
+			AV                        av;
+			std::vector<std::int32_t> children;
+			std::vector<std::int32_t> effects;
+			std::vector<std::uint8_t> tail;
+		};
+
+		Node ReadNode(const Block& a_b)
+		{
+			In   in(a_b.data);
+			Node n;
+			ReadAV(in, n.av);
+			const auto nc = in.Get<std::uint32_t>();
+			if (nc > 100000) {
+				throw Bad("bad child count");
+			}
+			n.children.resize(nc);
+			for (auto& c : n.children) {
+				c = in.Get<std::int32_t>();
+			}
+			const auto ne = in.Get<std::uint32_t>();
+			if (ne > 100000) {
+				throw Bad("bad effect count");
+			}
+			n.effects.resize(ne);
+			for (auto& e : n.effects) {
+				e = in.Get<std::int32_t>();
+			}
+			n.tail = in.Bytes(in.Left());
+			return n;
+		}
+
+		std::vector<std::uint8_t> WriteNode(const Node& a_n)
+		{
+			Out out;
+			WriteAV(out, a_n.av);
+			out.Put(static_cast<std::uint32_t>(a_n.children.size()));
+			for (const auto c : a_n.children) {
+				out.Put(c);
+			}
+			out.Put(static_cast<std::uint32_t>(a_n.effects.size()));
+			for (const auto e : a_n.effects) {
+				out.Put(e);
+			}
+			out.Bytes(a_n.tail);
+			return out.data;
+		}
+
+		struct Shape
+		{
+			AV                                     av;
+			float                                  sphere[4]{};
+			std::int32_t                           skin{ -1 }, shader{ -1 }, alpha{ -1 };
+			std::uint64_t                          desc{ 0 };
+			std::uint32_t                          vsize{ 0 };
+			std::vector<std::vector<std::uint8_t>> verts;
+			std::vector<std::array<std::uint16_t, 3>> tris;
+			std::vector<std::uint8_t>              tail;  // SSE particle data size (0), and anything after
+		};
+
+		Shape ReadShape(const Block& a_b)
+		{
+			In    in(a_b.data);
+			Shape s;
+			ReadAV(in, s.av);
+			for (auto& f : s.sphere) {
+				f = in.Get<float>();
+			}
+			s.skin = in.Get<std::int32_t>();
+			s.shader = in.Get<std::int32_t>();
+			s.alpha = in.Get<std::int32_t>();
+			s.desc = in.Get<std::uint64_t>();
+			const auto ntri = in.Get<std::uint16_t>();
+			const auto nverts = in.Get<std::uint16_t>();
+			const auto dsize = in.Get<std::uint32_t>();
+			s.vsize = static_cast<std::uint32_t>(s.desc & 0xF) * 4;
+			if (s.vsize < 12 || dsize != nverts * s.vsize + ntri * 6u) {
+				throw Bad("unexpected vertex data");
+			}
+			s.verts.resize(nverts);
+			for (auto& v : s.verts) {
+				v = in.Bytes(s.vsize);
+			}
+			s.tris.resize(ntri);
+			for (auto& t : s.tris) {
+				for (auto& i : t) {
+					i = in.Get<std::uint16_t>();
+					if (i >= nverts) {
+						throw Bad("triangle past the vertices");
+					}
+				}
+			}
+			s.tail = in.Bytes(in.Left());
+			return s;
+		}
+
+		std::vector<std::uint8_t> WriteShape(const Shape& a_s)
+		{
+			Out out;
+			WriteAV(out, a_s.av);
+			for (const auto f : a_s.sphere) {
+				out.Put(f);
+			}
+			out.Put(a_s.skin);
+			out.Put(a_s.shader);
+			out.Put(a_s.alpha);
+			out.Put(a_s.desc);
+			out.Put(static_cast<std::uint16_t>(a_s.tris.size()));
+			out.Put(static_cast<std::uint16_t>(a_s.verts.size()));
+			out.Put(static_cast<std::uint32_t>(a_s.verts.size() * a_s.vsize + a_s.tris.size() * 6));
+			for (const auto& v : a_s.verts) {
+				out.Bytes(v);
+			}
+			for (const auto& t : a_s.tris) {
+				for (const auto i : t) {
+					out.Put(i);
+				}
+			}
+			out.Bytes(a_s.tail);
+			return out.data;
+		}
+
+		Vec3 Position(const std::vector<std::uint8_t>& a_v)
+		{
+			float f[3];
+			std::memcpy(f, a_v.data(), sizeof(f));  // Skyrim SE: positions are always full floats
+			return { f[0], f[1], f[2] };
+		}
+
+		// the shape's own transform applied to a vertex: where it is under the root
+		Vec3 UnderRoot(const AV& a_av, const Vec3& a_v)
+		{
+			const auto& m = a_av.rot;
+			const double x = a_v[0] * a_av.scale, y = a_v[1] * a_av.scale, z = a_v[2] * a_av.scale;
+			return { m[0] * x + m[1] * y + m[2] * z + a_av.trans[0], m[3] * x + m[4] * y + m[5] * z + a_av.trans[1],
+				m[6] * x + m[7] * y + m[8] * z + a_av.trans[2] };
+		}
+
+		// Renumbers the references of an NiObjectNET at a_offset (its extra data and controller); fails on a controller.
+		template <class Remap>
+		void RemapNET(std::vector<std::uint8_t>& a_b, std::size_t a_offset, Remap&& a_remap)
+		{
+			In         in(a_b, a_offset + 4);
+			const auto nex = in.Get<std::uint32_t>();
+			for (std::uint32_t k = 0; k < nex; ++k) {
+				std::int32_t e;
+				std::memcpy(&e, a_b.data() + a_offset + 8 + 4 * k, 4);
+				e = a_remap(e);
+				std::memcpy(a_b.data() + a_offset + 8 + 4 * k, &e, 4);
+			}
+			std::int32_t controller;
+			std::memcpy(&controller, a_b.data() + a_offset + 8 + 4 * nex, 4);
+			if (controller >= 0) {
+				throw Bad("animated property");
+			}
+		}
+
+		std::size_t LightingTextureSetOffset(const std::vector<std::uint8_t>& a_b)
+		{
+			// BSLightingShaderProperty (SSE): shader type, NiObjectNET, flags 1 and 2, UV offset and scale, texture set
+			In         in(a_b, 8);
+			const auto nex = in.Get<std::uint32_t>();
+			const auto o = 4 + 4 + 4 + 4 * static_cast<std::size_t>(nex) + 4 + 4 + 4 + 8 + 8;
+			if (o + 4 > a_b.size()) {
+				throw Bad("short shader");
+			}
+			return o;
+		}
+
+		bool IsExtraData(const std::string& a_t)
+		{
+			return a_t == "BSXFlags" || a_t == "NiStringExtraData" || a_t == "NiIntegerExtraData" || a_t == "NiBooleanExtraData" ||
+			       a_t == "NiFloatExtraData" || a_t == "BSInvMarker" || a_t == "BSBound";
+		}
+
+		std::optional<std::uint32_t> ShapeMaterial(const File& a_f, std::int32_t a_shape, int a_depth = 0)
+		{
+			if (a_shape < 0 || a_shape >= static_cast<std::int32_t>(a_f.blocks.size()) || a_depth > 4) {
+				return std::nullopt;
+			}
+			const auto& b = a_f.blocks[a_shape];
+			In          in(b.data);
+			if (b.type == "bhkMoppBvTreeShape") {
+				return ShapeMaterial(a_f, in.Get<std::int32_t>(), a_depth + 1);
+			}
+			if (b.type == "bhkConvexVerticesShape" || b.type == "bhkBoxShape" || b.type == "bhkSphereShape" || b.type == "bhkCapsuleShape") {
+				return in.Get<std::uint32_t>();
+			}
+			return std::nullopt;
+		}
+
+		std::optional<std::uint32_t> CollisionMaterial(const File& a_f, std::int32_t a_bodyShape)
+		{
+			for (const auto& b : a_f.blocks) {
+				if (b.type == "bhkCompressedMeshShapeData") {
+					In in(b.data);
+					in.Skip(4 * 4 + 4 + 32 + 2);  // bit counts and masks, error, bounds, welding and material types
+					for (int k = 0; k < 3; ++k) {  // 32-, 16- and 8-bit materials
+						in.Skip(4 * static_cast<std::size_t>(in.Get<std::uint32_t>()));
+					}
+					if (in.Get<std::uint32_t>() > 0) {
+						return in.Get<std::uint32_t>();  // the first chunk material
+					}
+				}
+			}
+			return ShapeMaterial(a_f, a_bodyShape);
+		}
+
+		// The connected pieces of a shape (by shared positions: a mesh splits vertices at its UV seams), as triangle lists.
+		std::vector<std::vector<std::array<std::uint16_t, 3>>> Pieces(const Shape& a_s)
+		{
+			std::map<std::array<long long, 3>, int> weld;
+			std::vector<int>                        id(a_s.verts.size());
+			for (std::size_t i = 0; i < a_s.verts.size(); ++i) {
+				const auto                     p = Position(a_s.verts[i]);
+				const std::array<long long, 3> key{ std::llround(p[0] * 100.0), std::llround(p[1] * 100.0), std::llround(p[2] * 100.0) };
+				id[i] = weld.emplace(key, static_cast<int>(weld.size())).first->second;
+			}
+			std::vector<int> parent(weld.size());
+			for (std::size_t i = 0; i < parent.size(); ++i) {
+				parent[i] = static_cast<int>(i);
+			}
+			auto find = [&](int a) {
+				while (parent[a] != a) {
+					parent[a] = parent[parent[a]];
+					a = parent[a];
+				}
+				return a;
+			};
+			for (const auto& t : a_s.tris) {
+				const int a = find(id[t[0]]), b = find(id[t[1]]), c = find(id[t[2]]);
+				parent[b] = a;
+				parent[find(c)] = a;
+			}
+			std::map<int, std::vector<std::array<std::uint16_t, 3>>> groups;
+			for (const auto& t : a_s.tris) {
+				groups[find(id[t[0]])].push_back(t);
+			}
+			std::vector<std::vector<std::array<std::uint16_t, 3>>> out;
+			for (auto& [root, tris] : groups) {
+				out.push_back(std::move(tris));
+			}
+			return out;
+		}
+	}
+
+	std::uint64_t Hash(std::span<const std::uint8_t> a_data)
+	{
+		std::uint64_t h = 1469598103934665603ull;
+		for (const auto c : a_data) {
+			h ^= c;
+			h *= 1099511628211ull;
+		}
+		return h;
+	}
+
+	bool Read(std::span<const std::uint8_t> a_data, File& a_out, std::string& a_why)
+	{
+		try {
+			a_out = {};
+			const auto nl = std::find(a_data.begin(), a_data.end(), std::uint8_t{ '\n' });
+			if (nl == a_data.end() || nl - a_data.begin() > 128) {
+				throw Bad("no header");
+			}
+			a_out.header.assign(a_data.begin(), nl);
+			if (a_out.header.rfind("Gamebryo File Format", 0) != 0) {
+				throw Bad("not a NIF");
+			}
+			In in(a_data, static_cast<std::size_t>(nl - a_data.begin()) + 1);
+			a_out.version = in.Get<std::uint32_t>();
+			in.Get<std::uint8_t>();  // endian: little
+			a_out.userVersion = in.Get<std::uint32_t>();
+			const auto nblocks = in.Get<std::uint32_t>();
+			a_out.bsVersion = in.Get<std::uint32_t>();
+			if (a_out.version != kVersion || a_out.bsVersion != kSkyrimSE) {
+				throw Bad("not a Skyrim SE mesh");
+			}
+			const auto infoStart = in.Pos();
+			for (int k = 0; k < 3; ++k) {
+				in.Skip(in.Get<std::uint8_t>());
+			}
+			a_out.exportInfo.assign(a_data.begin() + infoStart, a_data.begin() + in.Pos());
+			const auto               ntypes = in.Get<std::uint16_t>();
+			std::vector<std::string> types(ntypes);
+			for (auto& t : types) {
+				t = in.Sized();
+			}
+			std::vector<std::uint16_t> index(nblocks);
+			for (auto& i : index) {
+				i = in.Get<std::uint16_t>();
+				if (i >= ntypes) {
+					throw Bad("bad block type");
+				}
+			}
+			std::vector<std::uint32_t> sizes(nblocks);
+			for (auto& s : sizes) {
+				s = in.Get<std::uint32_t>();
+			}
+			const auto nstrings = in.Get<std::uint32_t>();
+			in.Get<std::uint32_t>();  // longest string
+			a_out.strings.resize(nstrings);
+			for (auto& s : a_out.strings) {
+				s = in.Sized();
+			}
+			in.Skip(4 * static_cast<std::size_t>(in.Get<std::uint32_t>()));  // groups
+			a_out.blocks.resize(nblocks);
+			for (std::uint32_t i = 0; i < nblocks; ++i) {
+				a_out.blocks[i].type = types[index[i]];
+				a_out.blocks[i].data = in.Bytes(sizes[i]);
+			}
+			const auto nroots = in.Get<std::uint32_t>();
+			a_out.roots.resize(nroots);
+			for (auto& r : a_out.roots) {
+				r = in.Get<std::int32_t>();
+			}
+			return true;
+		} catch (const std::exception& e) {
+			a_why = e.what();
+			return false;
+		}
+	}
+
+	std::vector<std::uint8_t> Write(const File& a_f)
+	{
+		Out out;
+		out.data.assign(a_f.header.begin(), a_f.header.end());
+		out.data.push_back('\n');
+		out.Put(a_f.version);
+		out.Put(std::uint8_t{ 1 });
+		out.Put(a_f.userVersion);
+		out.Put(static_cast<std::uint32_t>(a_f.blocks.size()));
+		out.Put(a_f.bsVersion);
+		out.Bytes(a_f.exportInfo);
+		std::vector<std::string> types;
+		for (const auto& b : a_f.blocks) {
+			if (std::find(types.begin(), types.end(), b.type) == types.end()) {
+				types.push_back(b.type);
+			}
+		}
+		out.Put(static_cast<std::uint16_t>(types.size()));
+		for (const auto& t : types) {
+			out.Sized(t);
+		}
+		for (const auto& b : a_f.blocks) {
+			out.Put(static_cast<std::uint16_t>(std::find(types.begin(), types.end(), b.type) - types.begin()));
+		}
+		for (const auto& b : a_f.blocks) {
+			out.Put(static_cast<std::uint32_t>(b.data.size()));
+		}
+		std::uint32_t longest = 0;
+		for (const auto& s : a_f.strings) {
+			longest = (std::max)(longest, static_cast<std::uint32_t>(s.size()));
+		}
+		out.Put(static_cast<std::uint32_t>(a_f.strings.size()));
+		out.Put(longest);
+		for (const auto& s : a_f.strings) {
+			out.Sized(s);
+		}
+		out.Put(std::uint32_t{ 0 });  // groups
+		for (const auto& b : a_f.blocks) {
+			out.Bytes(b.data);
+		}
+		out.Put(static_cast<std::uint32_t>(a_f.roots.size()));
+		for (const auto r : a_f.roots) {
+			out.Put(r);
+		}
+		return out.data;
+	}
+
+	SplitResult SplitIntoPieces(const File& a_in, File& a_out, float a_minPiece)
+	{
+		SplitResult result;
+		try {
+			const auto& blocks = a_in.blocks;
+			if (a_in.roots.empty() || a_in.roots[0] != 0 || blocks.empty() || (blocks[0].type != "BSFadeNode" && blocks[0].type != "NiNode")) {
+				throw Bad("its root isn't a plain node");
+			}
+			Node root = ReadNode(blocks[0]);
+			if (!root.tail.empty() || !root.effects.empty() || root.av.controller >= 0) {
+				throw Bad("its root has more to it than a plain node");
+			}
+			if (root.av.collision < 0) {
+				throw Bad("its root has no collision");
+			}
+			auto valid = [&](std::int32_t a_i) { return a_i >= 0 && a_i < static_cast<std::int32_t>(blocks.size()); };
+
+			// the collision we replace: its body's settings, its collision object's flags, its material
+			if (!valid(root.av.collision) || blocks[root.av.collision].type != "bhkCollisionObject") {
+				throw Bad("unusual collision");
+			}
+			In         col(blocks[root.av.collision].data);
+			col.Get<std::int32_t>();  // target
+			const auto coFlags = col.Get<std::uint16_t>();
+			const auto bodyIndex = col.Get<std::int32_t>();
+			if (!valid(bodyIndex) || (blocks[bodyIndex].type != "bhkRigidBody" && blocks[bodyIndex].type != "bhkRigidBodyT") ||
+				blocks[bodyIndex].data.size() < 84) {
+				throw Bad("unusual collision body");
+			}
+			const auto& bodyBytes = blocks[bodyIndex].data;
+			std::int32_t bodyShape;
+			std::memcpy(&bodyShape, bodyBytes.data(), 4);
+			const auto material = CollisionMaterial(a_in, bodyShape).value_or(kIceMaterial);
+
+			// the shapes: the opaque ones are split, the see-through ones (slush) stay as they are
+			std::vector<std::int32_t> opaque, seeThrough;
+			for (const auto c : root.children) {
+				if (c < 0) {
+					continue;
+				}
+				if (!valid(c) || blocks[c].type != "BSTriShape") {
+					throw Bad(valid(c) ? "a " + blocks[c].type + " under its root" : "a bad child");
+				}
+				const Shape s = ReadShape(blocks[c]);
+				if (s.skin >= 0 || !s.av.extra.empty() || s.av.controller >= 0) {
+					throw Bad("skinned or animated shapes");
+				}
+				(s.alpha >= 0 ? seeThrough : opaque).push_back(c);
+			}
+
+			// The pieces of each opaque shape. A slab reaches down through the water line (the root's z = 0, where the
+			// game sets a floe); a piece lying on top of one (a snow cap, a chunk of ice) goes with the slab under it,
+			// and one with no slab under it stays where it is. A mesh with nothing through z = 0 (made to be placed
+			// some other way) has every piece taken as a slab.
+			struct Piece
+			{
+				std::int32_t                              shape;
+				std::vector<std::array<std::uint16_t, 3>> tris;
+				double                                    lo[3]{ 1e30, 1e30, 1e30 };
+				double                                    hi[3]{ -1e30, -1e30, -1e30 };
+				bool                                      slab{ false };
+			};
+			std::vector<Piece> pieces;
+			for (const auto c : opaque) {
+				const Shape s = ReadShape(blocks[c]);
+				for (auto& tris : Pieces(s)) {
+					Piece p{ c, std::move(tris) };
+					for (const auto& t : p.tris) {
+						for (const auto i : t) {
+							const auto v = UnderRoot(s.av, Position(s.verts[i]));
+							for (int k = 0; k < 3; ++k) {
+								p.lo[k] = (std::min)(p.lo[k], v[k]);
+								p.hi[k] = (std::max)(p.hi[k], v[k]);
+							}
+						}
+					}
+					p.slab = p.lo[2] < 0.0 && p.hi[2] > 0.0;
+					pieces.push_back(std::move(p));
+				}
+			}
+			if (std::none_of(pieces.begin(), pieces.end(), [](const Piece& p) { return p.slab; })) {
+				for (auto& p : pieces) {
+					p.slab = true;
+				}
+			}
+			if (static_cast<int>(pieces.size()) > kMaxPieces) {
+				throw Bad(std::to_string(pieces.size()) + " pieces, too many");
+			}
+			// each slab with what lies on it; -1: stays where it is
+			std::vector<int> group(pieces.size(), -1);
+			std::vector<int> slabs;
+			for (std::size_t i = 0; i < pieces.size(); ++i) {
+				if (pieces[i].slab) {
+					group[i] = static_cast<int>(slabs.size());
+					slabs.push_back(static_cast<int>(i));
+				}
+			}
+			for (std::size_t i = 0; i < pieces.size(); ++i) {
+				if (pieces[i].slab) {
+					continue;
+				}
+				const double cx = (pieces[i].lo[0] + pieces[i].hi[0]) / 2.0, cy = (pieces[i].lo[1] + pieces[i].hi[1]) / 2.0;
+				for (std::size_t g = 0; g < slabs.size(); ++g) {
+					const auto& b = pieces[slabs[g]];
+					if (cx >= b.lo[0] && cx <= b.hi[0] && cy >= b.lo[1] && cy <= b.hi[1]) {
+						group[i] = static_cast<int>(g);
+						break;
+					}
+				}
+			}
+			for (const int sl : slabs) {
+				if ((std::max)(pieces[sl].hi[0] - pieces[sl].lo[0], pieces[sl].hi[1] - pieces[sl].lo[1]) >= a_minPiece) {
+					++result.bigPieces;
+				}
+			}
+			if (result.bigPieces < 2) {
+				throw Bad("it's one piece");
+			}
+
+			// the blocks kept as they are, renumbered: the root's extra data, the slush shapes, the shapes' properties
+			std::vector<std::int32_t> keep{ 0 };
+			auto                      keepBlock = [&](std::int32_t a_i) {
+                if (a_i >= 0 && std::find(keep.begin(), keep.end(), a_i) == keep.end()) {
+                    if (!valid(a_i)) {
+                        throw Bad("a bad reference");
+                    }
+                    keep.push_back(a_i);
+                }
+			};
+			for (const auto e : root.av.extra) {
+				if (e >= 0 && (!valid(e) || !IsExtraData(blocks[e].type))) {
+					throw Bad(valid(e) ? "extra data of type " + blocks[e].type : "bad extra data");
+				}
+				keepBlock(e);
+			}
+			for (const auto c : seeThrough) {
+				keepBlock(c);
+			}
+			for (const auto c : seeThrough) {
+				const Shape s = ReadShape(blocks[c]);
+				keepBlock(s.shader);
+				keepBlock(s.alpha);
+			}
+			for (const auto c : opaque) {
+				const Shape s = ReadShape(blocks[c]);
+				keepBlock(s.shader);
+				keepBlock(s.alpha);
+			}
+			for (std::size_t k = 0; k < keep.size(); ++k) {  // texture sets of the lighting shaders
+				if (blocks[keep[k]].type == "BSLightingShaderProperty") {
+					std::int32_t tex;
+					std::memcpy(&tex, blocks[keep[k]].data.data() + LightingTextureSetOffset(blocks[keep[k]].data), 4);
+					keepBlock(tex);
+				}
+			}
+			std::unordered_map<std::int32_t, std::int32_t> renum;
+			for (std::size_t k = 0; k < keep.size(); ++k) {
+				renum[keep[k]] = static_cast<std::int32_t>(k);
+			}
+			auto remap = [&](std::int32_t a_r) {
+				if (a_r < 0) {
+					return a_r;
+				}
+				const auto it = renum.find(a_r);
+				if (it == renum.end()) {
+					throw Bad("a reference to a block it drops");
+				}
+				return it->second;
+			};
+
+			a_out = {};
+			a_out.header = a_in.header;
+			a_out.version = a_in.version;
+			a_out.userVersion = a_in.userVersion;
+			a_out.bsVersion = a_in.bsVersion;
+			a_out.exportInfo = a_in.exportInfo;
+			a_out.strings = a_in.strings;
+			a_out.blocks.resize(keep.size());
+			a_out.roots = { 0 };
+			auto addString = [&](const std::string& a_s) {
+				a_out.strings.push_back(a_s);
+				return static_cast<std::int32_t>(a_out.strings.size() - 1);
+			};
+			auto addBlock = [&](std::string a_type, std::vector<std::uint8_t> a_data) {
+				a_out.blocks.push_back({ std::move(a_type), std::move(a_data) });
+				return static_cast<std::int32_t>(a_out.blocks.size() - 1);
+			};
+
+			for (std::size_t k = 1; k < keep.size(); ++k) {
+				const auto& b = blocks[keep[k]];
+				Block       nb{ b.type, b.data };
+				if (b.type == "BSTriShape") {
+					Shape s = ReadShape(b);
+					s.av.collision = -1;
+					s.shader = remap(s.shader);
+					s.alpha = remap(s.alpha);
+					nb.data = WriteShape(s);
+				} else if (b.type == "BSLightingShaderProperty") {
+					RemapNET(nb.data, 4, remap);
+					const auto   o = LightingTextureSetOffset(nb.data);
+					std::int32_t tex;
+					std::memcpy(&tex, nb.data.data() + o, 4);
+					tex = remap(tex);
+					std::memcpy(nb.data.data() + o, &tex, 4);
+				} else if (b.type == "BSEffectShaderProperty" || b.type == "NiAlphaProperty") {
+					RemapNET(nb.data, 0, remap);
+				} else if (b.type == "BSShaderTextureSet" || IsExtraData(b.type)) {
+					// nothing in them points anywhere
+				} else {
+					throw Bad("a " + b.type + " it can't renumber");
+				}
+				a_out.blocks[k] = std::move(nb);
+			}
+
+			std::vector<std::int32_t> children;
+			for (const auto c : seeThrough) {
+				children.push_back(remap(c));
+			}
+			// one shape (in the field's own coordinates, under a_at) from some triangles of a source shape
+			auto subShape = [&](const Piece& a_piece, const std::vector<std::array<std::uint16_t, 3>>& a_tris, const Vec3& a_at) {
+				const Shape                src = ReadShape(blocks[a_piece.shape]);
+				std::vector<std::uint16_t> used;
+				for (const auto& t : a_tris) {
+					used.insert(used.end(), t.begin(), t.end());
+				}
+				std::sort(used.begin(), used.end());
+				used.erase(std::unique(used.begin(), used.end()), used.end());
+				std::unordered_map<std::uint16_t, std::uint16_t> local;
+				for (std::size_t k = 0; k < used.size(); ++k) {
+					local[used[k]] = static_cast<std::uint16_t>(k);
+				}
+				Shape s = src;
+				s.av.collision = -1;
+				s.shader = remap(src.shader);
+				s.alpha = remap(src.alpha);
+				for (int k = 0; k < 3; ++k) {
+					s.av.trans[k] = static_cast<float>(src.av.trans[k] - a_at[k]);
+				}
+				s.verts.clear();
+				for (const auto i : used) {
+					s.verts.push_back(src.verts[i]);
+				}
+				s.tris.clear();
+				for (const auto& t : a_tris) {
+					s.tris.push_back({ local[t[0]], local[t[1]], local[t[2]] });
+				}
+				double l[3]{ 1e30, 1e30, 1e30 }, h[3]{ -1e30, -1e30, -1e30 };  // its bounding sphere, in its own coordinates
+				for (const auto& v : s.verts) {
+					const auto p = Position(v);
+					for (int k = 0; k < 3; ++k) {
+						l[k] = (std::min)(l[k], p[k]);
+						h[k] = (std::max)(h[k], p[k]);
+					}
+				}
+				double r = 0.0;
+				for (const auto& v : s.verts) {
+					const auto p = Position(v);
+					double     d = 0.0;
+					for (int k = 0; k < 3; ++k) {
+						d += (p[k] - (l[k] + h[k]) / 2.0) * (p[k] - (l[k] + h[k]) / 2.0);
+					}
+					r = (std::max)(r, std::sqrt(d));
+				}
+				for (int k = 0; k < 3; ++k) {
+					s.sphere[k] = static_cast<float>((l[k] + h[k]) / 2.0);
+				}
+				s.sphere[3] = static_cast<float>(r);
+				return s;
+			};
+			// the pieces of one group, gathered per source shape (one shape each under the group's node)
+			auto shapesOf = [&](const std::vector<std::size_t>& a_members) {
+				std::map<std::int32_t, std::vector<std::array<std::uint16_t, 3>>> perShape;
+				for (const auto i : a_members) {
+					auto& t = perShape[pieces[i].shape];
+					t.insert(t.end(), pieces[i].tris.begin(), pieces[i].tris.end());
+				}
+				return perShape;
+			};
+			auto pieceOf = [&](std::int32_t a_shape) -> const Piece& {
+				for (const auto& p : pieces) {
+					if (p.shape == a_shape) {
+						return p;
+					}
+				}
+				throw Bad("lost a shape");
+			};
+
+			// what stays where it is: on the root, without collision
+			auto stay = [&](const std::vector<std::size_t>& a_members) {
+				for (auto& [shape, tris] : shapesOf(a_members)) {
+					children.push_back(addBlock("BSTriShape", WriteShape(subShape(pieceOf(shape), tris, { 0.0, 0.0, 0.0 }))));
+				}
+			};
+			std::vector<std::size_t> loose;
+			for (std::size_t i = 0; i < pieces.size(); ++i) {
+				if (group[i] < 0) {
+					loose.push_back(i);
+				}
+			}
+			if (!loose.empty()) {
+				stay(loose);
+			}
+
+			int made = 0;
+			for (std::size_t g = 0; g < slabs.size(); ++g) {
+				std::vector<std::size_t> members;
+				double                   lo[2]{ 1e30, 1e30 }, hi[2]{ -1e30, -1e30 };
+				for (std::size_t i = 0; i < pieces.size(); ++i) {
+					if (group[i] == static_cast<int>(g)) {
+						members.push_back(i);
+						for (int k = 0; k < 2; ++k) {
+							lo[k] = (std::min)(lo[k], pieces[i].lo[k]);
+							hi[k] = (std::max)(hi[k], pieces[i].hi[k]);
+						}
+					}
+				}
+				const Vec3 centre{ (lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, 0.0 };
+
+				// its collision: the hull of all of it (what lies on the slab is what you stand on)
+				std::vector<Vec3> hk;
+				for (const auto i : members) {
+					const Shape src = ReadShape(blocks[pieces[i].shape]);
+					for (const auto& t : pieces[i].tris) {
+						for (const auto v : t) {
+							const auto p = UnderRoot(src.av, Position(src.verts[v]));
+							hk.push_back({ (p[0] - centre[0]) / kHavokScale, (p[1] - centre[1]) / kHavokScale, (p[2] - centre[2]) / kHavokScale });
+						}
+					}
+				}
+				Hull hull;
+				if (!ConvexHull(hk, hull)) {
+					stay(members);  // too flat to stand on: part of the field, without collision
+					++result.flat;
+					continue;
+				}
+
+				char name[32];
+				std::snprintf(name, sizeof(name), "HFPiece%03d", made);
+				Node node;
+				node.av.name = addString(name);
+				node.av.flags = 14;
+				node.av.trans[0] = static_cast<float>(centre[0]);
+				node.av.trans[1] = static_cast<float>(centre[1]);
+				node.av.trans[2] = 0.0f;
+				const auto nodeIndex = addBlock("NiNode", {});
+				for (auto& [shape, tris] : shapesOf(members)) {
+					node.children.push_back(addBlock("BSTriShape", WriteShape(subShape(pieceOf(shape), tris, centre))));  // keeps its name
+				}
+
+				Out convex;
+				convex.Put(material);
+				convex.Put(0.01f);  // radius
+				for (int k = 0; k < 6; ++k) {
+					convex.Put(std::uint32_t{ 0 });  // vertex and normal properties
+				}
+				convex.Put(static_cast<std::uint32_t>(hull.corners.size()));
+				for (const auto& c : hull.corners) {
+					convex.Put(static_cast<float>(c[0]));
+					convex.Put(static_cast<float>(c[1]));
+					convex.Put(static_cast<float>(c[2]));
+					convex.Put(0.0f);
+				}
+				convex.Put(static_cast<std::uint32_t>(hull.planes.size()));
+				for (const auto& p : hull.planes) {
+					convex.Put(static_cast<float>(p.normal[0]));
+					convex.Put(static_cast<float>(p.normal[1]));
+					convex.Put(static_cast<float>(p.normal[2]));
+					convex.Put(static_cast<float>(p.offset));
+				}
+				const auto convexIndex = addBlock("bhkConvexVerticesShape", std::move(convex.data));
+
+				auto body = bodyBytes;
+				std::memcpy(body.data(), &convexIndex, 4);
+				const float zero[4]{ 0, 0, 0, 0 }, identity[4]{ 0, 0, 0, 1 };
+				std::memcpy(body.data() + 52, zero, 16);  // no offset: the hull is in the node's own frame
+				std::memcpy(body.data() + 68, identity, 16);
+				const auto bodyNew = addBlock("bhkRigidBody", std::move(body));
+
+				Out co;
+				co.Put(nodeIndex);
+				co.Put(coFlags);
+				co.Put(bodyNew);
+				node.av.collision = addBlock("bhkCollisionObject", std::move(co.data));
+				a_out.blocks[nodeIndex].data = WriteNode(node);
+				children.push_back(nodeIndex);
+				++made;
+			}
+			if (made < 2) {
+				throw Bad("fewer than two pieces have any depth");
+			}
+
+			Node outRoot = root;
+			for (auto& e : outRoot.av.extra) {
+				e = remap(e);
+			}
+			outRoot.av.collision = -1;
+			outRoot.children = std::move(children);
+			a_out.blocks[0] = { blocks[0].type, WriteNode(outRoot) };
+			result.split = true;
+			result.pieces = made;
+		} catch (const std::exception& e) {
+			result = { false, 0, 0, result.bigPieces, e.what() };
+			a_out = {};
+		}
+		return result;
+	}
+}

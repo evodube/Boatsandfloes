@@ -17,6 +17,7 @@
 #include "Floaters.h"
 #include "Menu.h"
 #include "Settings.h"
+#include "Split.h"
 
 namespace
 {
@@ -59,6 +60,7 @@ namespace
 			Menu::Register();
 			break;
 		case SKSE::MessagingInterface::kDataLoaded:
+			Split::Run();  // before any cell loads
 			PlayerUpdate::Install();
 			SKSE::log::info("Ready: boats {}, ice floes {}, other people and creatures {}", Settings::Get().boats ? "on" : "off",
 				Settings::Get().ice ? "on" : "off", Settings::Get().npcs ? "count" : "don't count");

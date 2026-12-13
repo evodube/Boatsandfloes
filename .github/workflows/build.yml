@@ -21,11 +21,13 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Float physics tests
+      - name: Float physics and mesh splitter tests
         run: |
           mkdir -p build
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -o build/float_test tests/float_test.cpp src/sim/Float.cpp
           ./build/float_test
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -o build/nif_test tests/nif_test.cpp src/nif/Nif.cpp src/nif/Hull.cpp
+          ./build/nif_test
 
   plugin:
     runs-on: windows-2022
@@ -159,7 +161,6 @@ jobs:
           New-Item -ItemType Directory -Force -Path $p | Out-Null
           Copy-Item build/Release/Hearthfloat.dll "$out/Data/SKSE/Plugins/"
           Copy-Item Hearthfloat.ini "$out/Data/SKSE/Plugins/"
-          Copy-Item -Recurse assets/meshes "$out/Data/meshes"
           Copy-Item LICENSE.txt "$p/"
           Copy-Item assets/download/README.txt "$p/"
 

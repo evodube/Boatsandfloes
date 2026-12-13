@@ -15,13 +15,13 @@ include(extern/CommonLibSSE-NG/cmake/CommonLibSSE.cmake)
 add_commonlibsse_plugin(${PROJECT_NAME}
     AUTHOR "evodube"
     USE_ADDRESS_LIBRARY
-    SOURCES src/plugin/main.cpp src/plugin/Settings.cpp src/plugin/Floaters.cpp src/plugin/Menu.cpp
-            src/sim/Float.cpp)
+    SOURCES src/plugin/main.cpp src/plugin/Settings.cpp src/plugin/Floaters.cpp src/plugin/Split.cpp src/plugin/Menu.cpp
+            src/sim/Float.cpp src/nif/Nif.cpp src/nif/Hull.cpp)
 
 target_include_directories(${PROJECT_NAME} PRIVATE src/plugin extern/SKSEMenuFramework)
 target_precompile_headers(${PROJECT_NAME} PRIVATE src/plugin/PCH.h)
-# the float physics is plain C++ shared with tests/float_test.cpp: it skips the game's precompiled header
-set_source_files_properties(src/sim/Float.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+# the float physics and the mesh splitter are plain C++ shared with tests/: they skip the game's precompiled header
+set_source_files_properties(src/sim/Float.cpp src/nif/Nif.cpp src/nif/Hull.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 target_compile_definitions(${PROJECT_NAME} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 
 if (MSVC)

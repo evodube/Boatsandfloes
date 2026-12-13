@@ -11,11 +11,16 @@ armour. Big floes barely move.
   resting on the ground (beached boats stay put), be between 0.8 and 30 m long, and have fixed or keyframed collision.
   **Its size is the box its collision fills** (the bounds would count the slush ring round a floe, which is twice as
   wide as the ice).
-- **The Sea of Ghosts floe fields** are one mesh per field in the game (`icefloessolid02` holds 71 slabs, `icefloes01`
-  25, `icefloessolid01` 3, each with one collision for the lot). Hearthfloat ships them split
-  (`assets/meshes/landscape/ice/`, made by `tools/split_floes.py` from the vanilla meshes): each slab under its own node
-  with its own fixed collision (its convex hull, the game's ice material), the slush left on the root. Geometry is
-  vertex-for-vertex the vanilla one. So each slab tips on its own.
+- **Floe fields are split when the game starts** (`src/plugin/Split.cpp`, `src/nif/`). The Sea of Ghosts fields are one
+  mesh per field (`icefloessolid02` holds 71 slabs, `icefloes01` 25, `icefloessolid01` 3, each with one collision for
+  the lot). When the data has loaded, every ice model is read through the game's own file system (so whichever mesh
+  is installed, vanilla, replacer or a mod's own field) and, if it's made of separate slabs, a copy is written to
+  `Data/meshes/Hearthfloat/Split/` with each slab under its own node and its own fixed collision (its convex hull, the
+  mesh's own ice material); the floes using it are pointed at the copy. Geometry is vertex-for-vertex the source's; the
+  slush and anything see-through stay on the root. A slab is a piece of geometry that crosses the waterline; stray bits
+  (a snow cap, a chunk on top) go with the slab under them. `cache.txt` there records each source's hash, so a copy is
+  only remade when its mesh (or the splitter) changes. Meshes the splitter doesn't understand (skinned, animated,
+  anything but plain shapes under the root) are left whole, and the log says why. Nothing is shipped or overwritten.
 - **The physics** (`src/sim/Float.cpp`, tested by `tests/float_test.cpp`): heave, roll and pitch around where it floats,
   each a spring (the water it pushes away: the waterplane area and its second moments) and a damper. Whoever stands on
   it is a load where their feet are; standing high up takes stability away. So a small slab tips a lot under someone
@@ -55,9 +60,9 @@ the workflow is run by hand (Actions > build > Run workflow) or a commit message
 Locally: `g++ -std=c++20 -O2 tests/float_test.cpp src/sim/Float.cpp && ./a.out` prints the tests and a table of how far
 the rowboat and floe slabs of each size sink and tip under someone in no, light and heavy armour.
 
-The split floe meshes: `python tools/split_floes.py <vanilla icefloessolid01.nif icefloessolid02.nif icefloes01.nif>
-assets/meshes/landscape/ice` (Python 3 with numpy and scipy; the vanilla meshes extracted from `Skyrim - Meshes1.bsa`).
-The package puts them in `Data/meshes/landscape/ice/`.
+`g++ -std=c++20 -O2 -o nif_test tests/nif_test.cpp src/nif/Nif.cpp src/nif/Hull.cpp && ./nif_test` tests the NIF reader,
+writer and splitter on made-up fields; `./nif_test <some.nif>... <out folder>` splits real meshes the way the game does
+(to open in NifSkope or Blender).
 
 ## License
 

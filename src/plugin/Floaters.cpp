@@ -1273,6 +1273,8 @@ namespace Floaters
 		g_status = {};
 	}
 
+	std::optional<floatsim::Kind> KindOf(RE::TESBoundObject* a_base) { return Classify(a_base); }
+
 	Status GetStatus()
 	{
 		std::scoped_lock l(g_statusLock);

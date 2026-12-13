@@ -7,9 +7,12 @@ lying in a boat rocks with it.
 
 - Every rowboat and ice floe that's really floating: upright, in the water, not resting on the ground. Beached boats,
   wrecks and icebergs stay put. Modded boats and floes are found by their model's name, with nothing to set up.
-- The Sea of Ghosts floe fields are one mesh per field in the game; Hearthfloat comes with them split into one piece
-  per slab (meshes\landscape\ice\icefloes01, icefloessolid01, icefloessolid02), so every slab tips on its own. They
-  look exactly as before, and you stand right on the ice.
+- The Sea of Ghosts floe fields are one mesh per field in the game. The first time the game starts with Hearthfloat,
+  it makes a copy of each field split into one piece per slab, so every slab tips on its own. They look exactly as
+  before, and you stand right on the ice. Whatever floe meshes you have installed are the ones split, so mesh
+  replacers and modded floe fields work too. The copies go in Data\meshes\Hearthfloat\Split\ (with MO2, your
+  overwrite folder; you can move them into a mod of their own) and are remade by themselves if a floe mesh changes.
+  Nothing of the game's is replaced.
 - Nets, buckets, crates, sacks and anything else lying in a boat move with it. Knock something or pick it up and it's
   yours again.
 - What you weigh is your body plus your worn armour, shield and weapons: a full set of Daedric adds over 50 kg,
@@ -33,7 +36,8 @@ Settings: Data\SKSE\Plugins\Hearthfloat.ini, or the SKSE Menu Framework page.
                    Landing       how hard a jump lands
   [Weight]         BodyMass, ArmorKgPerWeight, Carried
   [Swell]          the gentle rocking, its height, tilt and range
-  [Models]         the words in a model's path that make it float (boat, floe), and the ones that don't
+  [Models]         the words in a model's path that make it float (boat, floe), and the ones that don't;
+                   SplitFields splits floe fields into slabs (on)
 
 Log: Documents\My Games\Skyrim Special Edition\SKSE\Hearthfloat.log. It says once per model whether it floats (or why
 not), and the first time you stand on one, how big it is, what you weigh, and how far it sinks and tips under you.

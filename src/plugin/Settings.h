@@ -1,10 +1,10 @@
-// Hearthfloat - boats and ice floes that react to your weight.
+// Rock the Boat - boats and ice floes that react to your weight.
 // Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
 #pragma once
 
 #include "../sim/Float.h"
 
-// Data/SKSE/Plugins/Hearthfloat.ini, read when the game starts; the SKSE Menu Framework page changes them live and can
+// Data/SKSE/Plugins/RockTheBoat.ini, read when the game starts; the SKSE Menu Framework page changes them live and can
 // write them back.
 namespace Settings
 {
@@ -31,9 +31,9 @@ namespace Settings
 		float iceStrength = 1.0f;
 		float iceMaxTilt = 22.0f;    // degrees
 		float iceAwash = 10.0f;      // cm: how far under the water its low edge may go
-		float iceHeaveDamping = 0.15f;
-		float iceRockDamping = 0.25f;
-		float iceLanding = 2.0f;
+		float iceHeaveDamping = 0.07f;
+		float iceRockDamping = 0.15f;
+		float iceLanding = 2.5f;
 
 		// [Weight]
 		float bodyMass = 75.0f;        // kg, a person of normal size (smaller and larger races scale from it)

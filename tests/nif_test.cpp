@@ -1,4 +1,4 @@
-// Hearthfloat - boats and ice floes that react to your weight.
+// Rock the Boat - boats and ice floes that react to your weight.
 // Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
 //
 // The mesh splitter on its own: g++ -std=c++20 -O2 tests/nif_test.cpp src/nif/Nif.cpp src/nif/Hull.cpp && ./a.out

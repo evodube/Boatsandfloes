@@ -1,4 +1,4 @@
-// Hearthfloat - boats and ice floes that react to your weight.
+// Rock the Boat - boats and ice floes that react to your weight.
 // Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
 #pragma once
 
@@ -8,7 +8,7 @@
 //
 // Any static, movable static or activator whose model path has one of the [Models] words in it (boat, floe) is a
 // candidate, modded ones included. A model floats as one piece when its root has the collision, or as several when its
-// root's children have collision of their own (a field of ice slabs, as in Hearthfloat's split field meshes). A piece
+// root's children have collision of their own (a field of ice slabs, as in Rock the Boat's split field meshes). A piece
 // floats if it sits upright, part in and part out of the water, not resting on the ground; its size is the box its
 // collision fills (what you stand on, not the slush ring round a floe). Each one floating near you gets a float
 // simulation (src/sim/Float.h); each frame, everyone standing on it is a load where their feet are, and its model, its

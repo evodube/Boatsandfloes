@@ -1,4 +1,4 @@
-// Hearthfloat - boats and ice floes that react to your weight.
+// Rock the Boat - boats and ice floes that react to your weight.
 // Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
 #include "Menu.h"
 
@@ -27,8 +27,8 @@ namespace Menu
 		{
 			auto& v = Settings::Edit();
 
-			UI::SeparatorText("Hearthfloat");
-			Changed(UI::Checkbox("Hearthfloat on", &v.enabled));
+			UI::SeparatorText("Rock the Boat");
+			Changed(UI::Checkbox("Rock the Boat on", &v.enabled));
 			Hint("Off: every boat and floe goes straight back to how the game placed it.");
 			Changed(UI::Checkbox("Other people and creatures weigh them down too", &v.npcs));
 			Changed(UI::SliderFloat("Range", &v.range, 1024.0f, 8192.0f, "%.0f units"));
@@ -103,7 +103,7 @@ namespace Menu
 			UI::Separator();
 			Changed(UI::Checkbox("Log every boat and floe found (and why others don't float)", &v.debugLog));
 			UI::Spacing();
-			if (UI::Button("Save to Hearthfloat.ini")) {
+			if (UI::Button("Save to RockTheBoat.ini")) {
 				if (Settings::Save()) {
 					g_dirty = false;
 				}
@@ -126,10 +126,10 @@ namespace Menu
 	void Register()
 	{
 		if (!SKSEMenuFramework::IsInstalled()) {
-			SKSE::log::info("SKSE Menu Framework not installed: settings are in Hearthfloat.ini");
+			SKSE::log::info("SKSE Menu Framework not installed: settings are in RockTheBoat.ini");
 			return;
 		}
-		SKSEMenuFramework::SetSection("Hearthfloat");
+		SKSEMenuFramework::SetSection("Rock the Boat");
 		SKSEMenuFramework::AddSectionItem("Settings", Page);
 		SKSE::log::info("Settings page added to SKSE Menu Framework");
 	}

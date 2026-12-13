@@ -1,4 +1,4 @@
-// Hearthfloat - boats and ice floes that react to your weight.
+// Rock the Boat - boats and ice floes that react to your weight.
 // Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
 //
 // The float physics on its own: g++ -std=c++20 -O2 tests/float_test.cpp src/sim/Float.cpp && ./a.out
@@ -50,9 +50,9 @@ namespace
 		p.heaveShare = 0.15;
 		p.speed = 2.0;
 		p.limitRise = true;
-		p.heaveDamping = 0.15;
-		p.rockDamping = 0.25;
-		p.landing = 2.0;
+		p.heaveDamping = 0.07;
+		p.rockDamping = 0.15;
+		p.landing = 2.5;
 		return p;
 	}
 

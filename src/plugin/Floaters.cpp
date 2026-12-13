@@ -1,4 +1,4 @@
-// Hearthfloat - boats and ice floes that react to your weight.
+// Rock the Boat - boats and ice floes that react to your weight.
 // Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
 #include "Floaters.h"
 
@@ -607,7 +607,7 @@ namespace Floaters
 			return Added::kNever;
 		}
 
-		// The pieces of a model that float on their own. A field split by Hearthfloat (Split.cpp): its slabs, the nodes
+		// The pieces of a model that float on their own. A field split by Rock the Boat (Split.cpp): its slabs, the nodes
 		// named HFPiece###, wherever they are under the root. Otherwise the whole model when its root has the collision,
 		// or else each node under it that has collision of its own (a modded field already made of separate pieces).
 		std::vector<RE::NiAVObject*> PiecesOf(RE::NiAVObject* a_root)

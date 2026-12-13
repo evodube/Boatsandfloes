@@ -270,6 +270,13 @@ int main(int argc, char** argv)
 			}
 		}
 		Check(refsOk, "...every reference points at the right kind of block");
+		bool complex = false;
+		for (const auto& b : back.blocks) {
+			if (b.type == "BSXFlags") {
+				complex = (U32(b.data, 4) & 8u) != 0 && (U32(b.data, 4) & 130u) == 130u;
+			}
+		}
+		Check(complex, "...and its BSXFlags keep what they had and say Complex (a collision object per slab)");
 		std::vector<std::int32_t> shaders;
 		for (const auto& b : back.blocks) {
 			if (b.type == "BSTriShape") {

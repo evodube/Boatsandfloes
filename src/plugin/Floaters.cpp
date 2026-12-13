@@ -604,21 +604,40 @@ namespace Floaters
 			return Added::kNever;
 		}
 
-		// The pieces of a model that float on their own: the whole model when its root has the collision; otherwise
-		// each child of the root with collision of its own (a field of ice slabs, split into one piece per slab).
+		// The pieces of a model that float on their own. A field split by Hearthfloat (Split.cpp): its slabs, the nodes
+		// named HFPiece###, wherever they are under the root. Otherwise the whole model when its root has the collision,
+		// or else each node under it that has collision of its own (a modded field already made of separate pieces).
 		std::vector<RE::NiAVObject*> PiecesOf(RE::NiAVObject* a_root)
 		{
 			std::vector<RE::NiAVObject*> pieces;
+			std::function<void(RE::NiAVObject*)> slabs = [&](RE::NiAVObject* a_obj) {
+				if (!a_obj) {
+					return;
+				}
+				if (a_obj != a_root && a_obj->name.c_str() && std::string_view(a_obj->name.c_str()).starts_with("HFPiece")) {
+					pieces.push_back(a_obj);
+					return;
+				}
+				if (const auto node = a_obj->AsNode()) {
+					for (auto& child : node->GetChildren()) {
+						slabs(child.get());
+					}
+				}
+			};
+			slabs(a_root);
+			if (!pieces.empty()) {
+				return pieces;
+			}
 			if (a_root->GetCollisionObject()) {
 				return { a_root };
 			}
-			if (const auto node = a_root->AsNode()) {
-				for (auto& child : node->GetChildren()) {
-					if (child && child->GetCollisionObject()) {
-						pieces.push_back(child.get());
-					}
+			RE::BSVisit::TraverseScenegraphCollision(a_root, [&](RE::bhkNiCollisionObject* a_co) {
+				const auto owner = a_co ? a_co->sceneObject : nullptr;
+				if (owner && owner != a_root && std::find(pieces.begin(), pieces.end(), owner) == pieces.end()) {
+					pieces.push_back(owner);
 				}
-			}
+				return RE::BSVisit::BSVisitControl::kContinue;
+			});
 			if (pieces.empty()) {
 				pieces.push_back(a_root);
 			}
@@ -913,10 +932,15 @@ namespace Floaters
 				const float        bottom = origin.z + lo.z * toUnits;
 				const float        top = origin.z + hi.z * toUnits;
 
+				// the water here: what the game says at this point, or else the cell's own water (a cell that takes its
+				// worldspace's default water height doesn't give one for a point)
 				float water = 0.0f;
 				if (!a_cell->GetWaterHeight(centre, water) || !(water > -1.0e6f && water < 1.0e6f)) {
-					why("no water here");
-					continue;
+					water = a_cell->GetExteriorWaterHeight();
+					if (!(water > -1.0e6f && water < 1.0e6f)) {
+						why(std::format("no water here, cell {:08X}", a_cell->GetFormID()));
+						continue;
+					}
 				}
 				if (bottom > water + 10.0f) {
 					why("above the water");
@@ -991,7 +1015,8 @@ namespace Floaters
 			}
 
 			if (added.empty()) {
-				return Reject(model, firstWhy.empty() ? "nothing to float" : firstWhy);
+				return Reject(model, (firstWhy.empty() ? std::string("nothing to float") : firstWhy) +
+				                         (pieces.size() > 1 ? std::format("; none of its {} pieces float", pieces.size()) : std::string()));
 			}
 			if (left > 0 && pieces.size() > 1) {
 				firstWhy = std::format("{} of them, the first {}", left, firstWhy);

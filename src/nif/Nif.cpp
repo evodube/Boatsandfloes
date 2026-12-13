@@ -24,6 +24,7 @@ namespace nif
 		constexpr int           kMaxPieces = 400;              // slabs in one mesh
 		constexpr std::size_t   kMaxParts = 20000;             // connected parts in one mesh, before they're sorted into slabs
 		constexpr double        kWeld = 1.0;                   // game units: vertices this close are joined
+		constexpr std::uint32_t kBsxComplex = 1u << 3;         // BSXFlags: more than one collision object
 		constexpr double        kFieldShare = 0.4;             // a field has two slabs at least this share of the biggest across
 
 		struct Bad : std::runtime_error
@@ -772,6 +773,12 @@ namespace nif
 					std::memcpy(nb.data.data() + o, &tex, 4);
 				} else if (b.type == "BSEffectShaderProperty" || b.type == "NiAlphaProperty") {
 					RemapNET(nb.data, 0, remap);
+				} else if (b.type == "BSXFlags" && nb.data.size() >= 8) {
+					// it now has a collision object per slab, not one on the root: the Complex flag says so
+					std::uint32_t flags;
+					std::memcpy(&flags, nb.data.data() + 4, 4);
+					flags |= kBsxComplex;
+					std::memcpy(nb.data.data() + 4, &flags, 4);
 				} else if (b.type == "BSShaderTextureSet" || IsExtraData(b.type)) {
 					// nothing in them points anywhere
 				} else {

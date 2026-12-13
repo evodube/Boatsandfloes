@@ -1,5 +1,5 @@
 Hearthfloat - boats and ice floes that react to your weight
-by evodube - version 0.4.0
+by evodube - version 0.4.1
 
 Step into a rowboat and it dips and tilts towards your feet. Jump onto a small ice floe and it tips, further the
 heavier your armour. Big floes barely move; walk to the edge of a small one and it goes awash under you. Whatever is

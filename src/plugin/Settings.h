@@ -30,10 +30,10 @@ namespace Settings
 		bool  ice = true;
 		float iceStrength = 1.0f;
 		float iceMaxTilt = 22.0f;    // degrees
-		float iceAwash = 30.0f;      // cm: how far under the water its low edge may go
+		float iceAwash = 10.0f;      // cm: how far under the water its low edge may go
 		float iceHeaveDamping = 0.35f;
 		float iceRockDamping = 0.25f;
-		float iceLanding = 3.0f;
+		float iceLanding = 2.0f;
 
 		// [Weight]
 		float bodyMass = 75.0f;        // kg, a person of normal size (smaller and larger races scale from it)

@@ -48,11 +48,13 @@ namespace nif
 		int         pieces{ 0 };  // with collision of their own
 		int         flat{ 0 };    // too flat for collision: left on the root as part of the field
 		int         bigPieces{ 0 };
-		std::string why;          // why not, when it isn't split
+		bool        single{ false };  // one floe kept apart from the chips of ice round it (they stay where they are)
+		std::string why;              // why not, when it isn't split
 	};
 
-	// Splits a_in into a_out when its root has collision and its opaque shapes hold at least two pieces whose longer
-	// side is a_minPiece game units or more. Anything it doesn't understand leaves it unsplit (with the reason).
+	// Splits a_in into a_out when its root has collision and its opaque shapes hold at least two slabs (parts through
+	// the water at least a_minPiece game units across, two of them near the biggest in size), or one with chips of ice
+	// floating round it. Anything it doesn't understand leaves it unsplit (with the reason).
 	SplitResult SplitIntoPieces(const File& a_in, File& a_out, float a_minPiece);
 
 	// 64-bit FNV-1a, to know when a source mesh has changed

@@ -22,19 +22,25 @@ armour. Big floes barely move.
   mesh's own ice material); the floes using it are pointed at the copy. Geometry is vertex-for-vertex the source's; the
   slush and anything see-through stay on the root. A slab is a part of the geometry that crosses the waterline and is at
   least `MinLength` across (vertices within 1 unit count as joined, so a sculpted slab whose parts only nearly meet is
-  one); stray bits (a snow cap, a chunk on top) go with the slab under them, chips in the water stay where they are. A
-  mesh is only a field if two slabs come within 40% of the biggest one's size: a single floe with chips of ice round it
-  (as 3D floe replacers make them) is left whole. Every shape in the copy gets a shader property of its own (the game
+  one); stray bits (a snow cap, a chunk on top: all of a part above the water, or all below, with its middle
+  inside the slab's outline seen from above) go with the slab under them; chips floating at the waterline stay where
+  they are, however close. A single floe with chips round it (Skyrim 3D Icefloes) is split too: the floe moves on its
+  own under a node that takes the mesh's own collision (exact: a sculpted floe's top isn't flat), the chips stay. A
+  mesh is only a field if two slabs come within 40% of the biggest one's size; otherwise the smaller would-be slabs
+  count as chips. Every shape in the copy gets a shader property of its own (the game
   draws only one of the shapes sharing one; texture sets can be shared). `cache.txt` there records each source's hash, so a copy is
   only remade when its mesh (or the splitter) changes. Meshes the splitter doesn't understand (skinned, animated,
   anything but plain shapes under the root) are left whole, and the log says why. Nothing is shipped or overwritten.
 - **The physics** (`src/sim/Float.cpp`, tested by `tests/float_test.cpp`): heave, roll and pitch around where it floats,
   each a spring (the water it pushes away: the waterplane area and its second moments) and a damper. Whoever stands on
   it is a load where their feet are; standing high up takes stability away. So a small slab tips a lot under someone
-  at its edge and a big one barely moves. `Strength` multiplies the push of the weight (7 times for boats, 60 for ice
-  at 1: Skyrim's rowboat is 9.7 m long and a 6 m slab weighs 40 tonnes), not the water, so the rocking stays at the
-  hull's own pace. A boat longer than `FullLength` (10 m) takes that push less and less (twice as long, half), on
-  top of what its own size does: a longboat barely dips under you. Landing from a jump adds the fall's momentum; walking on hands the weight over in half a second. A
+  at its edge and a big one barely moves. `Strength` multiplies the push of the weight (7 times for boats, 100 for ice
+  at 1: Skyrim's rowboat is 9.7 m long and a 6 m slab weighs 40 tonnes), not the water. A boat longer than
+  `FullLength` (10 m) takes that push less and less (twice as long, half), on top of what its own size does: a
+  longboat barely dips under you. Ice takes it for an 8 m slab; a narrower one less, with its width to the power 2.5
+  (a 3 m slab 9 degrees under someone near its edge, 6 m 7, 8 m 6), so small slabs never go straight over to
+  `MaxTilt`. Floes sink by only 7% of that push (a few cm) and rock twice as fast as the water alone would have them
+  (inertia divided by four: about 2 s from side to side, not 4), so they answer within a second. Landing from a jump adds the fall's momentum; walking on hands the weight over in 0.3 seconds. A
   boat's low gunwale never goes under (`LowSide`), and **neither does its floor**: when a boat is found, 45 rays
   are cast straight down onto its own collision (`hkpShape::CastRayImpl`, so crates in it don't count) to find how
   high its floor, seats and deck sit above the water; whatever it does, the boat rides up just enough to keep every

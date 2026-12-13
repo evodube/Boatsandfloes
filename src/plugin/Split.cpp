@@ -12,7 +12,7 @@ namespace Split
 	namespace
 	{
 		// bump when the split meshes would come out differently: every copy is remade
-		constexpr std::uint32_t kSplitterVersion = 3;
+		constexpr std::uint32_t kSplitterVersion = 4;
 		constexpr float         kUnits = 69.991249f;  // game units per metre
 
 		const std::filesystem::path kFolder = "Data/meshes/Hearthfloat/Split";
@@ -182,8 +182,12 @@ namespace Split
 					} else {
 						record.pieces = r.pieces;
 						++made;
-						SKSE::log::info("Split meshes\\{} into {} slabs{} ({} objects use it)", path, r.pieces,
-							r.flat ? std::format(" ({} too flat to stand on left as they are)", r.flat) : "", models.size());
+						if (r.single) {
+							SKSE::log::info("Parted the floe in meshes\\{} from the chips of ice round it (they stay put; {} objects use it)", path, models.size());
+						} else {
+							SKSE::log::info("Split meshes\\{} into {} slabs{} ({} objects use it)", path, r.pieces,
+								r.flat ? std::format(" ({} too flat to stand on left as they are)", r.flat) : "", models.size());
+						}
 					}
 				}
 				if (record.pieces == 0) {

@@ -167,6 +167,39 @@ namespace
 		return n;
 	}
 
+	// the BSTriShapes the game draws: under the root, through its nodes
+	std::vector<std::int32_t> DrawnShapes(const File& a_f)
+	{
+		std::vector<std::int32_t> out, todo{ 0 };
+		while (!todo.empty()) {
+			const auto i = todo.back();
+			todo.pop_back();
+			if (i < 0 || i >= static_cast<std::int32_t>(a_f.blocks.size())) {
+				continue;
+			}
+			const auto& b = a_f.blocks[i];
+			if (b.type == "BSTriShape") {
+				out.push_back(i);
+			} else if (b.type == "NiNode" || b.type == "BSFadeNode") {
+				std::size_t o = 4;
+				o += 4 + 4 * U32(b.data, o);  // extra data
+				o += 4 + 4 + 52 + 4;          // controller, flags, transform, collision
+				const auto n = U32(b.data, o);
+				for (std::uint32_t k = 0; k < n; ++k) {
+					todo.push_back(I32(b.data, o + 4 + 4 * k));
+				}
+			}
+		}
+		return out;
+	}
+
+	std::uint16_t VertsOf(const Block& a_b)
+	{
+		std::uint16_t nv;
+		std::memcpy(&nv, a_b.data.data() + 4 + 4 + 4 * U32(a_b.data, 4) + 4 + 4 + 52 + 4 + 16 + 12 + 8 + 2, 2);
+		return nv;
+	}
+
 	// vertex and triangle totals over every BSTriShape
 	std::pair<long, long> Totals(const File& a_f)
 	{
@@ -343,7 +376,50 @@ int main(int argc, char** argv)
 		}
 		File       chippedOut;
 		const auto rch = SplitIntoPieces(chipped, chippedOut, 56.0f);
-		Check(!rch.split, "one big floe with small chips of ice round it is left whole");
+		Check(rch.split && rch.single && rch.pieces == 1, "one big floe with chips of ice round it gets a piece of its own...");
+		Check(Totals(chipped) == Totals(chippedOut), "...nothing lost (the original shape left emptied)");
+		std::vector<int> shapeVerts;
+		for (const auto i : DrawnShapes(chippedOut)) {
+			shapeVerts.push_back(VertsOf(chippedOut.blocks[i]));
+		}
+		std::sort(shapeVerts.begin(), shapeVerts.end());
+		Check(shapeVerts == std::vector<int>{ 4, 8, 96 } && Count(chippedOut, "NiNode") == 1,
+			"...and the chips stay where they are, not in it (drawn: slush 4, floe 8, chips 96 vertices)");
+		std::int32_t floeNode = -1;
+		for (std::size_t i = 0; i < chippedOut.blocks.size(); ++i) {
+			if (chippedOut.blocks[i].type == "NiNode") {
+				floeNode = static_cast<std::int32_t>(i);
+			}
+		}
+		const auto& coBlock = chippedOut.blocks[7];  // the field's own collision object, kept where it was
+		Check(coBlock.type == "bhkCollisionObject" && I32(coBlock.data, 0) == floeNode && Count(chippedOut, "bhkConvexVerticesShape") == 1 &&
+				  I32(chippedOut.blocks[0].data, 4 + 4 + 4 + 4 + 4 + 52) == -1,
+			"...the floe keeps its own collision (moved onto its node), the root none");
+		File        chippedBack;
+		std::string chippedWhy;
+		Check(Read(Write(chippedOut), chippedBack, chippedWhy), "...and it reads back");
+
+		// a chip of ice floating at a slab's corner (inside its box) stays: only what lies on a slab goes with it
+		File corner = Field();
+		{
+			std::vector<std::array<float, 3>>         iv;
+			std::vector<std::array<std::uint16_t, 3>> it;
+			Box(iv, it, { -500, -200, -80 }, { -100, 200, 30 });
+			Box(iv, it, { 100, -150, -60 }, { 450, 250, 25 });
+			Box(iv, it, { -495, -195, -6 }, { -470, -170, 6 });  // a chip, in the water, over the first slab's corner
+			corner.blocks[2].data = Shape(2, 3, -1, iv, it);
+		}
+		File       cornerOut;
+		const auto rco = SplitIntoPieces(corner, cornerOut, 56.0f);
+		int        biggestPiece = 0;
+		for (const auto& b : cornerOut.blocks) {
+			if (b.type == "BSTriShape" && b.data.size() > 200) {
+				std::uint16_t nv;
+				std::memcpy(&nv, b.data.data() + 4 + 4 + 0 + 4 + 4 + 52 + 4 + 16 + 12 + 8 + 2, 2);
+				biggestPiece = (std::max)(biggestPiece, static_cast<int>(nv));
+			}
+		}
+		Check(rco.split && rco.pieces == 2 && biggestPiece == 8, "a chip in the water beside a slab stays where it is");
 
 		// a slab sculpted in parts whose edges only nearly meet is still one slab
 		File seams = Field();

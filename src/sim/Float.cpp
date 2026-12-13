@@ -57,7 +57,7 @@ namespace floatsim
 
 	double StepOnShare(double a_seconds)
 	{
-		constexpr double kStepOn = 0.5;
+		constexpr double kStepOn = 0.3;
 		const double     x = std::clamp(a_seconds / kStepOn, 0.0, 1.0);
 		return x * x * (3.0 - 2.0 * x);
 	}
@@ -108,6 +108,8 @@ namespace floatsim
 		const double B = _hull.beam;
 		const double H = _hull.height;
 		const double G = (std::max)(_params.strength, 0.0) * SizeFalloff();
+		const double Gh = (std::max)(_params.strength, 0.0) * std::clamp(_params.heaveShare, 0.0, 1.0);
+		const double quick = 1.0 / Speed2();  // inertia divided by speed squared: the same springs, swinging faster
 
 		double sumM = 0.0, sumMu = 0.0, sumMv = 0.0, sumMh = 0.0, rollI = 0.0, pitchI = 0.0;
 		for (int i = 0; i < a_count; ++i) {
@@ -127,10 +129,10 @@ namespace floatsim
 		// so a stronger effect tips further without making everything capsize
 		t.kr = (std::max)(_kr - kGravity * sumMh, kMinStiffness * _kr);
 		t.kp = (std::max)(_kp - kGravity * sumMh, kMinStiffness * _kp);
-		t.mh = _mass * (1.0 + s.addedHeave) + sumM;
-		t.ir = _mass * (B * B + H * H) / 12.0 * (1.0 + s.addedRock) + rollI;
-		t.ip = _mass * (L * L + H * H) / 12.0 * (1.0 + s.addedRock) + pitchI;
-		t.fh = G * kGravity * sumM;
+		t.mh = (_mass * (1.0 + s.addedHeave) + sumM) * quick;
+		t.ir = (_mass * (B * B + H * H) / 12.0 * (1.0 + s.addedRock) + rollI) * quick;
+		t.ip = (_mass * (L * L + H * H) / 12.0 * (1.0 + s.addedRock) + pitchI) * quick;
+		t.fh = Gh * kGravity * sumM;
 		t.mr = G * kGravity * sumMv;
 		t.mp = G * kGravity * sumMu;
 		return t;
@@ -139,7 +141,9 @@ namespace floatsim
 	void Floater::Impact(double a_u, double a_v, double a_mass, double a_fallSpeed)
 	{
 		const double fall = std::clamp(a_fallSpeed, 0.0, kMaxFallSpeed);
-		const double J = (std::max)(_params.strength, 0.0) * std::clamp(_params.landing, 0.0, 2.0) * (std::max)(a_mass, 0.0) * fall;
+		// (divided by the speed: answering faster, the same landing still throws it as far)
+		const double J = (std::max)(_params.strength, 0.0) * SizeFalloff() * std::clamp(_params.landing, 0.0, 4.0) * (std::max)(a_mass, 0.0) * fall /
+		                 std::sqrt(Speed2());
 		if (J <= 0.0) {
 			return;
 		}
@@ -281,11 +285,24 @@ namespace floatsim
 
 	double Floater::SizeFalloff() const
 	{
+		if (_hull.kind == Kind::kIce) {
+			if (!(_params.sizeRef > 0.0)) {
+				return 1.0;
+			}
+			const double r = (std::min)(_hull.length, _hull.beam) / _params.sizeRef;
+			return std::clamp(std::pow(r, 2.5), 0.03, 1.0);
+		}
 		const double longest = (std::max)(_hull.length, _hull.beam);
-		if (_hull.kind != Kind::kBoat || !(_params.fullLength > 0.0) || longest <= _params.fullLength) {
+		if (!(_params.fullLength > 0.0) || longest <= _params.fullLength) {
 			return 1.0;
 		}
 		return _params.fullLength / longest;
+	}
+
+	double Floater::Speed2() const
+	{
+		const double s = std::clamp(_params.speed, 0.25, 4.0);
+		return s * s;
 	}
 
 	double Floater::DropLimit() const

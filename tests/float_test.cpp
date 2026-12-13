@@ -43,13 +43,16 @@ namespace
 	Params IceParams()
 	{
 		Params p;
-		p.strength = 60.0;  // Strength 1 in the INI
+		p.strength = 100.0;  // Strength 1 in the INI
 		p.maxTilt = Rad(22.0);
-		p.awash = 0.30;
+		p.awash = 0.10;
+		p.sizeRef = 8.0;
+		p.heaveShare = 0.07;
+		p.speed = 2.0;
 		p.limitRise = true;
 		p.heaveDamping = 0.35;
 		p.rockDamping = 0.25;
-		p.landing = 3.0;
+		p.landing = 2.0;
 		return p;
 	}
 
@@ -63,6 +66,7 @@ namespace
 	Hull LargeFloe() { return { Kind::kIce, 8.0, 8.0, 1.9, 0.5, 1.4 }; }
 	Hull HugeFloe() { return { Kind::kIce, 14.0, 22.0, 2.8, 0.47, 2.3 }; }
 	Hull SheetFloe() { return { Kind::kIce, 8.0, 9.0, 0.15, 0.07, 0.08 }; }
+	Hull FieldSlab() { return { Kind::kIce, 2.8, 3.6, 1.7, 0.46, 1.24 }; }  // the smallest of icefloes01's 24 slabs
 
 	// runs a_seconds with the same loads, returns the largest |value| each way seen and the end pose
 	struct Run
@@ -148,11 +152,12 @@ int main()
 
 	// ---- small floes tip a lot, big ones barely
 	{
-		const double small = Make(SmallFloe(), IceParams()).Static(0.0, 0.9, 90.0, 1.2).roll;
+		const double small = Make(SmallFloe(), IceParams()).Static(0.0, 1.3, 90.0, 1.2).roll;
 		const double medium = Make(MediumFloe(), IceParams()).Static(0.0, 2.25, 90.0, 1.2).roll;
 		const double large = Make(LargeFloe(), IceParams()).Static(0.0, 3.0, 90.0, 1.2).roll;
 		const double huge = Make(HugeFloe(), IceParams()).Static(0.0, 8.25, 90.0, 1.2).roll;
-		Check(small > 2.0 * medium && medium > 1.5 * large && large > 3.0 * huge, "a small slab tips far more than a big one (each at 3/4 of the way to its edge)");
+		Check(small > medium && medium > large && large > 2.0 * huge, "a small slab tips more than a big one (each at 3/4 of the way to its edge)");
+		Check(small < 0.6 * IceParams().maxTilt, "...but someone at a small slab's edge never sends it to its limit (it tips smoothly)");
 		Check(Deg(huge) < 1.0, "a huge slab barely moves (under a degree)");
 	}
 
@@ -403,6 +408,7 @@ int main()
 		const Case cases[] = {
 			{ "rowboat 2.8 x 9.7 m", Rowboat(), BoatParams(), 0.9 },
 			{ "longboat 8.7 x 31 m", Longboat(), BoatParams(), 3.0 },
+			{ "slab 2.8 x 3.6 m", FieldSlab(), IceParams(), 1.0 },
 			{ "slab 3.5 m", SmallFloe(), IceParams(), 1.2 },
 			{ "slab 6 m", MediumFloe(), IceParams(), 2.0 },
 			{ "slab 8 m", LargeFloe(), IceParams(), 2.8 },

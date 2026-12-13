@@ -554,6 +554,106 @@ namespace nif
 		return out.data;
 	}
 
+	namespace
+	{
+		// Some triangles of a shape as a shape of their own (its other settings kept), moved to sit under a node at a_at
+		// in the root's frame, with its own bounding sphere. Its collision is dropped; shader and alpha are left as they
+		// were (the caller points them where they go).
+		Shape Cut(const Shape& a_src, const std::vector<std::array<std::uint16_t, 3>>& a_tris, const Vec3& a_at)
+		{
+			std::vector<std::uint16_t> used;
+			for (const auto& t : a_tris) {
+				used.insert(used.end(), t.begin(), t.end());
+			}
+			std::sort(used.begin(), used.end());
+			used.erase(std::unique(used.begin(), used.end()), used.end());
+			std::unordered_map<std::uint16_t, std::uint16_t> local;
+			for (std::size_t k = 0; k < used.size(); ++k) {
+				local[used[k]] = static_cast<std::uint16_t>(k);
+			}
+			Shape s = a_src;
+			s.av.collision = -1;
+			for (int k = 0; k < 3; ++k) {
+				s.av.trans[k] = static_cast<float>(a_src.av.trans[k] - a_at[k]);
+			}
+			s.verts.clear();
+			for (const auto i : used) {
+				s.verts.push_back(a_src.verts[i]);
+			}
+			s.tris.clear();
+			for (const auto& t : a_tris) {
+				s.tris.push_back({ local[t[0]], local[t[1]], local[t[2]] });
+			}
+			double l[3]{ 1e30, 1e30, 1e30 }, h[3]{ -1e30, -1e30, -1e30 };  // its bounding sphere, in its own coordinates
+			for (const auto& v : s.verts) {
+				const auto p = Position(v);
+				for (int k = 0; k < 3; ++k) {
+					l[k] = (std::min)(l[k], p[k]);
+					h[k] = (std::max)(h[k], p[k]);
+				}
+			}
+			double r = 0.0;
+			for (const auto& v : s.verts) {
+				const auto p = Position(v);
+				double     d = 0.0;
+				for (int k = 0; k < 3; ++k) {
+					d += (p[k] - (l[k] + h[k]) / 2.0) * (p[k] - (l[k] + h[k]) / 2.0);
+				}
+				r = (std::max)(r, std::sqrt(d));
+			}
+			for (int k = 0; k < 3; ++k) {
+				s.sphere[k] = static_cast<float>((l[k] + h[k]) / 2.0);
+			}
+			s.sphere[3] = static_cast<float>(r);
+			return s;
+		}
+
+		// the outline of some points seen from above: their convex hull, anticlockwise (Andrew's monotone chain)
+		std::vector<std::array<double, 2>> Outline(std::vector<std::array<double, 2>> a_pts)
+		{
+			std::sort(a_pts.begin(), a_pts.end());
+			a_pts.erase(std::unique(a_pts.begin(), a_pts.end()), a_pts.end());
+			if (a_pts.size() < 3) {
+				return a_pts;
+			}
+			auto cross = [](const std::array<double, 2>& o, const std::array<double, 2>& a, const std::array<double, 2>& b) {
+				return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+			};
+			std::vector<std::array<double, 2>> hull(2 * a_pts.size());
+			std::size_t                        k = 0;
+			for (std::size_t i = 0; i < a_pts.size(); ++i) {
+				while (k >= 2 && cross(hull[k - 2], hull[k - 1], a_pts[i]) <= 0.0) {
+					--k;
+				}
+				hull[k++] = a_pts[i];
+			}
+			for (std::size_t i = a_pts.size() - 1, t = k + 1; i > 0; --i) {
+				while (k >= t && cross(hull[k - 2], hull[k - 1], a_pts[i - 1]) <= 0.0) {
+					--k;
+				}
+				hull[k++] = a_pts[i - 1];
+			}
+			hull.resize(k - 1);
+			return hull;
+		}
+
+		// inside an anticlockwise convex outline (on its edge counts)
+		bool Inside(const std::vector<std::array<double, 2>>& a_outline, const std::array<double, 2>& a_p)
+		{
+			if (a_outline.size() < 3) {
+				return false;
+			}
+			for (std::size_t i = 0; i < a_outline.size(); ++i) {
+				const auto& a = a_outline[i];
+				const auto& b = a_outline[(i + 1) % a_outline.size()];
+				if ((b[0] - a[0]) * (a_p[1] - a[1]) - (b[1] - a[1]) * (a_p[0] - a[0]) < -1e-6) {
+					return false;
+				}
+			}
+			return true;
+		}
+	}
+
 	SplitResult SplitIntoPieces(const File& a_in, File& a_out, float a_minPiece)
 	{
 		SplitResult result;
@@ -652,6 +752,25 @@ namespace nif
 			if (pieces.size() > kMaxParts) {
 				throw Bad(std::to_string(pieces.size()) + " parts, too many");
 			}
+			// How many slabs come near the biggest: two or more, it's a field (every slab floats on its own, small ones
+			// too); one, it's one floe, and if chips of ice float round it, it's split all the same, so the floe floats
+			// on its own and the chips stay where they are (the smaller would-be slabs with them).
+			auto isChip = [&](const Piece& a_p) { return !a_p.slab && a_p.lo[2] < 0.0 && a_p.hi[2] > 0.0; };  // in the water, small
+			for (const auto& p : pieces) {
+				if (p.slab && across(p) >= kFieldShare * biggest) {
+					++result.bigPieces;
+				}
+			}
+			if (result.bigPieces < 2) {
+				for (auto& p : pieces) {
+					p.slab = p.slab && across(p) >= kFieldShare * biggest;
+				}
+				if (std::none_of(pieces.begin(), pieces.end(), isChip)) {
+					throw Bad("it's one piece");
+				}
+				result.single = true;
+			}
+
 			// each slab with what lies on it; -1: stays where it is
 			std::vector<int> group(pieces.size(), -1);
 			std::vector<int> slabs;
@@ -661,29 +780,111 @@ namespace nif
 					slabs.push_back(static_cast<int>(i));
 				}
 			}
+			if (static_cast<int>(slabs.size()) > kMaxPieces) {
+				throw Bad(std::to_string(slabs.size()) + " slabs, too many");
+			}
+			// A part lying on a slab (a snow cap, a lump of ice: all of it above the water, or all below, as the bottom
+			// of a sculpted slab can be) goes with it: its middle inside the slab's outline seen from above. A chip in
+			// the water beside one stays, however close.
+			std::vector<std::vector<std::array<double, 2>>> outlines;
+			for (const int sl : slabs) {
+				const Shape                          src = ReadShape(blocks[pieces[sl].shape]);
+				std::vector<std::array<double, 2>> pts;
+				for (const auto& t : pieces[sl].tris) {
+					for (const auto v : t) {
+						const auto p = UnderRoot(src.av, Position(src.verts[v]));
+						pts.push_back({ p[0], p[1] });
+					}
+				}
+				outlines.push_back(Outline(std::move(pts)));
+			}
 			for (std::size_t i = 0; i < pieces.size(); ++i) {
-				if (pieces[i].slab) {
+				if (pieces[i].slab || isChip(pieces[i])) {
 					continue;
 				}
-				const double cx = (pieces[i].lo[0] + pieces[i].hi[0]) / 2.0, cy = (pieces[i].lo[1] + pieces[i].hi[1]) / 2.0;
+				const std::array<double, 2> c{ (pieces[i].lo[0] + pieces[i].hi[0]) / 2.0, (pieces[i].lo[1] + pieces[i].hi[1]) / 2.0 };
 				for (std::size_t g = 0; g < slabs.size(); ++g) {
-					const auto& b = pieces[slabs[g]];
-					if (cx >= b.lo[0] && cx <= b.hi[0] && cy >= b.lo[1] && cy <= b.hi[1]) {
+					if (Inside(outlines[g], c)) {
 						group[i] = static_cast<int>(g);
 						break;
 					}
 				}
 			}
-			for (const int sl : slabs) {
-				if (across(pieces[sl]) >= kFieldShare * biggest) {
-					++result.bigPieces;
+
+			// One floe with chips round it: the file as it was, its floe moved under a node of its own that takes the
+			// floe's own collision (exact, unlike a hull: a sculpted floe's top isn't flat), the chips left on the root.
+			// The original shapes stay in the file, unused.
+			if (result.single) {
+				a_out = a_in;
+				auto add = [&](std::string a_type, std::vector<std::uint8_t> a_data) {
+					a_out.blocks.push_back({ std::move(a_type), std::move(a_data) });
+					return static_cast<std::int32_t>(a_out.blocks.size() - 1);
+				};
+				std::unordered_map<std::int32_t, bool> taken;
+				for (const auto c : seeThrough) {
+					taken[ReadShape(blocks[c]).shader] = true;
 				}
-			}
-			if (result.bigPieces < 2) {
-				throw Bad(slabs.size() > 1 ? "it's one floe with smaller bits round it" : "it's one piece");
-			}
-			if (static_cast<int>(slabs.size()) > kMaxPieces) {
-				throw Bad(std::to_string(slabs.size()) + " slabs, too many");
+				auto shaderOf = [&](std::int32_t a_old) {
+					if (a_old < 0 || !taken[a_old]) {
+						taken[a_old] = true;
+						return a_old;
+					}
+					const auto copy = a_out.blocks[a_old];
+					return add(copy.type, copy.data);
+				};
+				auto shapes = [&](int a_group) {
+					std::map<std::int32_t, std::vector<std::array<std::uint16_t, 3>>> perShape;
+					for (std::size_t i = 0; i < pieces.size(); ++i) {
+						if (group[i] == a_group) {
+							auto& t = perShape[pieces[i].shape];
+							t.insert(t.end(), pieces[i].tris.begin(), pieces[i].tris.end());
+						}
+					}
+					std::vector<std::int32_t> made;
+					for (auto& [shape, tris] : perShape) {
+						const Shape src = ReadShape(blocks[shape]);
+						Shape       cut = Cut(src, tris, { 0.0, 0.0, 0.0 });
+						cut.shader = shaderOf(src.shader);
+						made.push_back(add("BSTriShape", WriteShape(cut)));
+					}
+					return made;
+				};
+				for (const auto c : opaque) {  // the original shapes, now unused: emptied, pointing nowhere
+					Shape e = ReadShape(blocks[c]);
+					e.verts.clear();
+					e.tris.clear();
+					e.shader = -1;
+					e.alpha = -1;
+					a_out.blocks[c].data = WriteShape(e);
+				}
+				Node floe;
+				floe.av.name = static_cast<std::int32_t>(a_out.strings.size());
+				a_out.strings.push_back("HFPiece000");
+				floe.av.flags = 14;
+				floe.children = shapes(0);
+				floe.av.collision = root.av.collision;
+				const auto floeIndex = add("NiNode", WriteNode(floe));
+				std::memcpy(a_out.blocks[root.av.collision].data.data(), &floeIndex, 4);  // the collision object's target
+
+				Node outRoot = root;
+				outRoot.av.collision = -1;
+				outRoot.children.assign(seeThrough.begin(), seeThrough.end());
+				for (const auto c : shapes(-1)) {
+					outRoot.children.push_back(c);
+				}
+				outRoot.children.push_back(floeIndex);
+				a_out.blocks[0].data = WriteNode(outRoot);
+				for (auto& b : a_out.blocks) {
+					if (b.type == "BSXFlags" && b.data.size() >= 8) {
+						std::uint32_t flags;
+						std::memcpy(&flags, b.data.data() + 4, 4);
+						flags |= kBsxComplex;
+						std::memcpy(b.data.data() + 4, &flags, 4);
+					}
+				}
+				result.split = true;
+				result.pieces = 1;
+				return result;
 			}
 
 			// the blocks kept as they are, renumbered: the root's extra data, the slush shapes, the shapes' properties
@@ -808,53 +1009,10 @@ namespace nif
 			};
 			// one shape (in the field's own coordinates, under a_at) from some triangles of a source shape
 			auto subShape = [&](const Piece& a_piece, const std::vector<std::array<std::uint16_t, 3>>& a_tris, const Vec3& a_at) {
-				const Shape                src = ReadShape(blocks[a_piece.shape]);
-				std::vector<std::uint16_t> used;
-				for (const auto& t : a_tris) {
-					used.insert(used.end(), t.begin(), t.end());
-				}
-				std::sort(used.begin(), used.end());
-				used.erase(std::unique(used.begin(), used.end()), used.end());
-				std::unordered_map<std::uint16_t, std::uint16_t> local;
-				for (std::size_t k = 0; k < used.size(); ++k) {
-					local[used[k]] = static_cast<std::uint16_t>(k);
-				}
-				Shape s = src;
-				s.av.collision = -1;
+				const Shape src = ReadShape(blocks[a_piece.shape]);
+				Shape       s = Cut(src, a_tris, a_at);
 				s.shader = shaderFor(src.shader);
 				s.alpha = remap(src.alpha);
-				for (int k = 0; k < 3; ++k) {
-					s.av.trans[k] = static_cast<float>(src.av.trans[k] - a_at[k]);
-				}
-				s.verts.clear();
-				for (const auto i : used) {
-					s.verts.push_back(src.verts[i]);
-				}
-				s.tris.clear();
-				for (const auto& t : a_tris) {
-					s.tris.push_back({ local[t[0]], local[t[1]], local[t[2]] });
-				}
-				double l[3]{ 1e30, 1e30, 1e30 }, h[3]{ -1e30, -1e30, -1e30 };  // its bounding sphere, in its own coordinates
-				for (const auto& v : s.verts) {
-					const auto p = Position(v);
-					for (int k = 0; k < 3; ++k) {
-						l[k] = (std::min)(l[k], p[k]);
-						h[k] = (std::max)(h[k], p[k]);
-					}
-				}
-				double r = 0.0;
-				for (const auto& v : s.verts) {
-					const auto p = Position(v);
-					double     d = 0.0;
-					for (int k = 0; k < 3; ++k) {
-						d += (p[k] - (l[k] + h[k]) / 2.0) * (p[k] - (l[k] + h[k]) / 2.0);
-					}
-					r = (std::max)(r, std::sqrt(d));
-				}
-				for (int k = 0; k < 3; ++k) {
-					s.sphere[k] = static_cast<float>((l[k] + h[k]) / 2.0);
-				}
-				s.sphere[3] = static_cast<float>(r);
 				return s;
 			};
 			// the pieces of one group, gathered per source shape (one shape each under the group's node)
@@ -975,8 +1133,8 @@ namespace nif
 				children.push_back(nodeIndex);
 				++made;
 			}
-			if (made < 2) {
-				throw Bad("fewer than two pieces have any depth");
+			if (made < (result.single ? 1 : 2)) {
+				throw Bad(result.single ? "the floe has no depth" : "fewer than two pieces have any depth");
 			}
 
 			Node outRoot = root;
@@ -989,7 +1147,7 @@ namespace nif
 			result.split = true;
 			result.pieces = made;
 		} catch (const std::exception& e) {
-			result = { false, 0, 0, result.bigPieces, e.what() };
+			result = { false, 0, 0, result.bigPieces, false, e.what() };
 			a_out = {};
 		}
 		return result;

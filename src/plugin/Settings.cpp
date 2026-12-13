@@ -256,16 +256,20 @@ namespace Settings
 	{
 		// What Strength 1 means: the push of your weight is this many times what the water alone would give. Skyrim's
 		// rowboat is 9.7 m long and its floe slabs are 4-8 m across and over a metre thick (a 6 m slab weighs 40 tonnes),
-		// so the water alone would barely let them move; these make a 6 m slab tip about 9 degrees under someone in no
-		// armour two metres from its middle, and a rowboat 3 degrees under someone 0.9 m off its middle. A boat longer
-		// than FullLength takes less (a 31 m longboat barely dips).
+		// so the water alone would barely let them move; these make a 6 m slab tip about 7 degrees under someone in no
+		// armour two metres from its middle (a 3 m one 9, an 8 m one 6: smaller slabs take less of the push, so they
+		// never go straight over), and a rowboat 3 degrees under someone 0.9 m off its middle. A boat longer than
+		// FullLength takes less (a 31 m longboat barely dips).
 		constexpr double kBoatBase = 7.0;
-		constexpr double kIceBase = 60.0;
+		constexpr double kIceBase = 100.0;  // for an 8 m slab: smaller ones take less (sizeRef), so they tip smoothly
 		constexpr double kDeg = floatsim::kPi / 180.0;
 		const auto&      v = g_v;
 		floatsim::Params p;
 		if (a_kind == floatsim::Kind::kIce) {
 			p.strength = v.iceStrength * kIceBase;
+			p.sizeRef = 8.0;
+			p.heaveShare = 0.07;  // a slab sinks a few cm under you, not most of its height
+			p.speed = 2.0;        // and answers in a second, not two (its rocking twice as quick as the water alone)
 			p.limitRise = true;
 			p.maxTilt = v.iceMaxTilt * kDeg;
 			p.awash = v.iceAwash / 100.0;

@@ -57,10 +57,16 @@ namespace floatsim
 		double landing{ 1.5 };       // how hard a landing hits it (times the fall's momentum)
 		double fullLength{ 0.0 };    // m, boats: one longer than this takes the weight's push less and less (a hull
 		                             // twice as long, half; on top of what its own size does); 0: no falloff
+		double sizeRef{ 0.0 };       // m, ice: `strength` is for a slab this wide (its narrower side); a smaller one
+		                             // takes less of it (with its width to the power 2.5, down to 3%), so small slabs
+		                             // still tip more than big ones but never go straight over; 0: off
+		double heaveShare{ 1.0 };    // the sinking takes this share of `strength` (the tipping all of it)
+		double speed{ 1.0 };         // how quickly it answers: its rocking and bobbing this many times faster than the
+		                             // water alone would have it (how far it goes is the same)
 	};
 
-	// How much of someone's weight is on it a_seconds after they stepped on: walking on, the weight comes over half
-	// a second; landing from a jump, it's all there at once (and Impact adds the fall).
+	// How much of someone's weight is on it a_seconds after they stepped on: walking on, the weight comes over 0.3
+	// seconds; landing from a jump, it's all there at once (and Impact adds the fall).
 	double StepOnShare(double a_seconds);
 
 	// Someone standing on it.
@@ -159,7 +165,8 @@ namespace floatsim
 		};
 		Terms  Compute(const Load* a_loads, int a_count) const;
 		double DropLimit() const;    // how far its lowest corner may go down (m)
-		double SizeFalloff() const;  // what's left of the weight's push on a boat longer than fullLength
+		double SizeFalloff() const;  // the weight's push for its size: a boat past fullLength less, ice by sizeRef
+		double Speed2() const;       // speed squared
 
 		Hull   _hull{};
 		Params _params{};

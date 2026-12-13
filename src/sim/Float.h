@@ -114,8 +114,8 @@ namespace floatsim
 		double clearance{ 0.0 };
 	};
 
-	// Smoothly limits |a_x| to a_limit: unchanged below a_knee of it (60% unless given), easing in towards it above.
-	double SoftLimit(double a_x, double a_limit, double a_knee = 0.6);
+	// Smoothly limits |a_x| to a_limit: unchanged below 60% of it, easing in towards it above.
+	double SoftLimit(double a_x, double a_limit);
 
 	class Floater
 	{

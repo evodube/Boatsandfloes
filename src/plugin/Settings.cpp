@@ -106,6 +106,7 @@ namespace Settings
 			a_fn("ice.heavedamping", a_v.iceHeaveDamping);
 			a_fn("ice.rockdamping", a_v.iceRockDamping);
 			a_fn("ice.landing", a_v.iceLanding);
+			a_fn("ice.quickness", a_v.iceQuickness);
 
 			a_fn("weight.bodymass", a_v.bodyMass);
 			a_fn("weight.armorkgperweight", a_v.armorKgPerWeight);
@@ -144,6 +145,7 @@ namespace Settings
 			a_v.iceHeaveDamping = std::clamp(a_v.iceHeaveDamping, 0.02f, 2.0f);
 			a_v.iceRockDamping = std::clamp(a_v.iceRockDamping, 0.02f, 2.0f);
 			a_v.iceLanding = std::clamp(a_v.iceLanding, 0.0f, 5.0f);
+			a_v.iceQuickness = std::clamp(a_v.iceQuickness, 0.5f, 3.0f);
 			a_v.bodyMass = std::clamp(a_v.bodyMass, 10.0f, 500.0f);
 			a_v.armorKgPerWeight = std::clamp(a_v.armorKgPerWeight, 0.0f, 5.0f);
 			a_v.carriedKgPerWeight = std::clamp(a_v.carriedKgPerWeight, 0.0f, 5.0f);
@@ -269,7 +271,7 @@ namespace Settings
 			p.strength = v.iceStrength * kIceBase;
 			p.sizeRef = 8.0;
 			p.heaveShare = 0.15;  // a slab sinks and bobs under you (15-26 cm on the smallest), not most of its height
-			p.speed = 2.0;        // and answers in a second, not two (its rocking twice as quick as the water alone)
+			p.speed = v.iceQuickness;  // and answers quicker than the water alone would have it (1.5: a 3.5 m slab about 2.4 s side to side, 1.2: 3)
 			p.limitRise = true;
 			p.maxTilt = v.iceMaxTilt * kDeg;
 			p.awash = v.iceAwash / 100.0;

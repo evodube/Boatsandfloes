@@ -48,7 +48,7 @@ namespace
 		p.awash = 0.10;
 		p.sizeRef = 8.0;
 		p.heaveShare = 0.15;
-		p.speed = 2.0;
+		p.speed = 1.5;
 		p.limitRise = true;
 		p.heaveDamping = 0.15;
 		p.rockDamping = 0.25;

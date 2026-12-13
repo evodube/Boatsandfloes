@@ -34,6 +34,8 @@ namespace Settings
 		float iceHeaveDamping = 0.15f;
 		float iceRockDamping = 0.25f;
 		float iceLanding = 2.0f;
+		float iceQuickness = 1.5f;   // how quickly it answers: rocking and bobbing this many times quicker than the
+		                             // water alone would have it (how far it goes is the same)
 
 		// [Weight]
 		float bodyMass = 75.0f;        // kg, a person of normal size (smaller and larger races scale from it)

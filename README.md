@@ -39,8 +39,8 @@ armour. Big floes barely move.
   `FullLength` (10 m) takes that push less and less (twice as long, half), on top of what its own size does: a
   longboat barely dips under you. Ice takes it for an 8 m slab; a narrower one less, with its width to the power 2.5
   (a 3 m slab 9 degrees under someone near its edge, 6 m 7, 8 m 6), so small slabs never go straight over to
-  `MaxTilt`. Floes sink by 15% of that push (15-26 cm on the smallest slab, bobbing: HeaveDamping 0.15) and rock twice as fast as the water alone would have them
-  (inertia divided by four: about 2 s from side to side, not 4), so they answer within a second. Landing from a jump adds the fall's momentum; walking on hands the weight over in 0.3 seconds. A
+  `MaxTilt`. Floes sink by 15% of that push (15-26 cm on the smallest slab, bobbing: HeaveDamping 0.15) and rock faster than the water alone would have them
+  (`Quickness`, 1.5 at default: a 3.5 m slab about 2.4 s from side to side, 1.2 about 3). Landing from a jump adds the fall's momentum; walking on hands the weight over in 0.3 seconds. A
   boat's low gunwale never goes under (`LowSide`), and **neither does its floor**: when a boat is found, its model is read
   once from its file and the top of its triangles found under 45 points (9 along, 5 across: its floor, seats and
   gunwales as you see them; crates in it don't count) to know how high each sits above the water (not by casting rays

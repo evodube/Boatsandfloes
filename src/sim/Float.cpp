@@ -40,13 +40,15 @@ namespace floatsim
 		}
 	}
 
-	double SoftLimit(double a_x, double a_limit)
+	// follows a_x up to a_knee of the limit, then bends over smoothly towards the limit (a lower knee: a softer,
+	// longer give, a cushion rather than a wall)
+	double SoftLimit(double a_x, double a_limit, double a_knee)
 	{
 		if (!(a_limit > 0.0)) {
 			return 0.0;
 		}
 		const double a = std::abs(a_x);
-		const double knee = 0.6 * a_limit;
+		const double knee = a_knee * a_limit;
 		if (a <= knee) {
 			return a_x;
 		}
@@ -147,7 +149,9 @@ namespace floatsim
 		if (J <= 0.0) {
 			return;
 		}
-		_vel.heave += J / _lastMh;
+		// the drop (heave) falls off with size more gently than the tipping: a big floe barely tips under a landing but
+		// still visibly dips into the water and bobs back up
+		_vel.heave += J / std::sqrt(SizeFalloff()) / _lastMh;
 		_vel.roll += J * a_v / _lastIr;
 		_vel.pitch += J * a_u / _lastIp;
 		_loaded = true;
@@ -168,7 +172,7 @@ namespace floatsim
 		// Past what's shown it hits a stop, like a hull whose deck has gone under: no further, and nothing carried on in
 		// that direction, so it comes straight back once the weight is off.
 		const double tiltStop = 1.5 * (std::max)(_params.maxTilt, 0.02);
-		const double sinkStop = 1.5 * DropLimit();
+		const double sinkStop = (_hull.kind == Kind::kIce ? 3.0 : 1.5) * DropLimit();
 		auto stop = [](double& a_x, double& a_v, double a_lo, double a_hi) {
 			if (a_x > a_hi) {
 				a_x = a_hi;
@@ -253,7 +257,8 @@ namespace floatsim
 			p.pitch *= corner / tilt;
 		}
 		if (const double sink = p.heave + corner; sink > 1e-9) {
-			p.heave = SoftLimit(sink, down) - corner;
+			// ice eases in early and gently, so a landing sinks it into the water rather than hitting a floor
+			p.heave = SoftLimit(sink, down, _hull.kind == Kind::kIce ? 0.25 : 0.6) - corner;
 		}
 		if (_params.limitRise && corner - p.heave > up) {
 			// sink it a little rather than lift the high edge out of the water (the low edge still stays within

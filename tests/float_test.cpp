@@ -45,7 +45,7 @@ namespace
 		Params p;
 		p.strength = 100.0;  // Strength 1 in the INI
 		p.maxTilt = Rad(22.0);
-		p.awash = 0.10;
+		p.awash = 0.30;
 		p.sizeRef = 8.0;
 		p.heaveShare = 0.15;
 		p.speed = 2.0;
@@ -415,7 +415,7 @@ int main()
 			{ "slab 14 x 22 m", HugeFloe(), IceParams(), 4.5 },
 			{ "thin floe 8 x 9 m", SheetFloe(), IceParams(), 3.0 },
 		};
-		std::printf("\n%-24s %-14s %8s %8s %9s %8s %8s\n", "hull", "who", "dip cm", "tilt", "shown", "period", "landing");
+		std::printf("\n%-24s %-14s %8s %8s %9s %8s %8s %8s\n", "hull", "who", "dip cm", "tilt", "shown", "period", "landing", "jump cm");
 		for (const auto& c : cases) {
 			for (const auto& [who, kg] : { std::pair{ "no armour", 75.0 }, std::pair{ "light armour", 92.0 }, std::pair{ "heavy armour", 131.0 } }) {
 				Floater f = Make(c.hull, c.params);
@@ -457,14 +457,24 @@ int main()
 					j.Step(1.0 / 60.0, me.data(), 1);
 					peak = std::fmax(peak, std::fabs(across(j.Shown(0.0, {}))));
 				}
+				// the most it drops jumping on in the middle
+				Floater d = Make(c.hull, c.params);
+				const std::vector<Load> mid{ { 0.0, 0.0, kg, 0.5 * c.hull.freeboard + 1.0 } };
+				d.Step(1.0 / 60.0, mid.data(), 1);
+				d.Impact(0.0, 0.0, kg, 4.0);
+				double drop = 0.0;
+				for (double u = 0.0; u < 4.0; u += 1.0 / 60.0) {
+					d.Step(1.0 / 60.0, mid.data(), 1);
+					drop = std::fmax(drop, d.Shown(0.0, {}).heave);
+				}
 				Floater shownF = Make(c.hull, c.params);
 				Simulate(shownF, me, 20.0);
-				std::printf("%-24s %-14s %8.1f %7.1f° %8.1f° %7.2fs %7.1f°\n", c.name, who, s.heave * 100.0, Deg(std::fabs(across(e))),
-					Deg(std::fabs(across(shownF.Shown(0.0, {})))), second > 0.0 ? second - first : 0.0, Deg(peak));
+				std::printf("%-24s %-14s %8.1f %7.1f° %8.1f° %7.2fs %7.1f° %8.1f\n", c.name, who, s.heave * 100.0, Deg(std::fabs(across(e))),
+					Deg(std::fabs(across(shownF.Shown(0.0, {})))), second > 0.0 ? second - first : 0.0, Deg(peak), drop * 100.0);
 			}
 		}
 		std::printf("(tilt: standing that far from the middle across the narrower side, settled; shown: after the limits; landing: the\n"
-		            " most it tips landing there from a normal jump; dip: standing in the middle)\n\n");
+		            " most it tips landing there from a normal jump; dip: standing in the middle; jump: the most it drops jumping on in the middle)\n\n");
 	}
 
 	std::printf("%s\n", g_failed ? "SOME TESTS FAILED" : "all tests passed");

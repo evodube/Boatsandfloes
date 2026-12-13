@@ -333,6 +333,10 @@ namespace Floaters
 			bool          havePrev{ false };
 			bool          airborne{ false };
 			float         fall{ 0.0f };      // fastest fall (m/s) of the jump in progress
+			double        footOn{ -100.0 };  // when their feet were last on it
+			double        lastU{ 0.0 };      // where they stood on it then (m from its middle)
+			double        lastV{ 0.0 };
+			double        lastHeight{ 1.0 };
 			float         lastFall{ 0.0f };  // ...and of the last one, kept a moment after touching down
 			double        touchdown{ -100.0 };
 			std::uint64_t on{ 0 };
@@ -1386,8 +1390,19 @@ namespace Floaters
 
 			Floater* on = grounded ? FloaterUnder(ctrl, pos) : nullptr;
 			if (!on) {
+				// The floe dropping away under them faster than they fall (or the game losing their footing a moment
+				// as it moves): they're still on it, not jumping off. Their weight stays where they stood, so it
+				// doesn't spring up and slam back into them as they come down, over and over; and coming down again
+				// isn't a fresh landing. A jump of their own, or a fall lasting longer, takes them off it.
+				if (state != StateType::kJumping && tr.on && g_time - tr.footOn < 0.4) {
+					if (const auto it = g_floaters.find(tr.on); it != g_floaters.end()) {
+						it->second.loads.push_back({ tr.lastU, tr.lastV, tr.mass, tr.lastHeight });
+						tr.lastOn = g_time;
+					}
+				}
 				return;
 			}
+			tr.footOn = g_time;
 			// a moment off it (stepping over a seam, a hop) doesn't count as getting on again
 			const bool fresh = tr.on != on->key || g_time - tr.lastOn > 0.25;
 			tr.lastOn = g_time;
@@ -1405,6 +1420,9 @@ namespace Floaters
 			const double       share = tr.landed ? 1.0 : floatsim::StepOnShare(g_time - tr.since);
 			const double       height = 0.5 * on->sim.GetHull().freeboard + tr.height;
 			on->loads.push_back({ u, v, tr.mass * share, height });
+			tr.lastU = u;
+			tr.lastV = v;
+			tr.lastHeight = height;
 			float landedAt = 0.0f;
 			if (fresh && tr.landed) {
 				landedAt = tr.lastFall;

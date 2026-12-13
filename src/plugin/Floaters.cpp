@@ -971,20 +971,22 @@ namespace Floaters
 					why("under the water");
 					continue;
 				}
-				// resting on the ground (a beached boat, a floe frozen onto the shore)
-				bool grounded = false;
-				if (const auto tes = RE::TES::GetSingleton()) {
-					const float halfU = 0.4f * (hi.x - lo.x) * toUnits, halfV = 0.4f * (hi.y - lo.y) * toUnits;
-					for (const auto [fu, fv] : { std::pair{ 0.0f, 0.0f }, std::pair{ 1.0f, 1.0f }, std::pair{ 1.0f, -1.0f }, std::pair{ -1.0f, 1.0f }, std::pair{ -1.0f, -1.0f } }) {
+				// Resting on the ground: the land under it comes up to the water somewhere (a boat pulled up on a beach, a
+				// floe frozen onto the shore). A keel just touching a shallow bottom, or sunk into it a little as the game
+				// often places boats, still floats.
+				float highest = -1.0e9f;
+				if (tes) {
+					const float halfU = 0.45f * (hi.x - lo.x) * toUnits, halfV = 0.4f * (hi.y - lo.y) * toUnits;
+					for (const auto [fu, fv] : { std::pair{ 0.0f, 0.0f }, std::pair{ 1.0f, 0.0f }, std::pair{ -1.0f, 0.0f }, std::pair{ 0.9f, 1.0f }, std::pair{ 0.9f, -1.0f },
+							 std::pair{ -0.9f, 1.0f }, std::pair{ -0.9f, -1.0f } }) {
 						const RE::NiPoint3 p = centre + axisU * (fu * halfU) + axisV * (fv * halfV);
-						if (float land = 0.0f; tes->GetLandHeight(p, land) && land > bottom + 8.0f) {
-							grounded = true;
-							break;
+						if (float land = 0.0f; tes->GetLandHeight(p, land)) {
+							highest = (std::max)(highest, land);
 						}
 					}
 				}
-				if (grounded) {
-					why("resting on the ground");
+				if (highest > water - 12.0f) {
+					why(highest > water ? "resting on the ground (on land above the water)" : "resting on the ground (the bottom comes up to the water under it)");
 					continue;
 				}
 

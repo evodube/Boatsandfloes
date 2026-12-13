@@ -9,7 +9,8 @@ armour. Big floes barely move.
   `Exclude` (wrecks, animated versions, icebergs, docks, rafters, crafting...), so modded boats and floes are found
   without a list. A model floats as one piece when its root has the collision, or as several when the root's
   children have collision of their own. Each piece must sit upright, partly in and partly out of the water, not
-  resting on the ground (beached boats stay put), be between 0.8 and 40 m long (the 31 m longboats float), and have fixed or keyframed
+  resting on the ground (beached boats stay put: the land under its hull comes up to the water somewhere; a keel
+  touching or sunk a little into a shallow bottom, as the game often places rowboats, still floats), be between 0.8 and 40 m long (the 31 m longboats float), and have fixed or keyframed
   collision.
   **Its size is the box its collision fills** (the bounds would count the slush ring round a floe, which is twice as
   wide as the ice).

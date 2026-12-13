@@ -21,7 +21,10 @@ namespace nif
 		constexpr std::uint32_t kSkyrimSE = 100;
 		constexpr float         kHavokScale = 69.99f;          // game units per Havok unit in Skyrim's collision data
 		constexpr std::uint32_t kIceMaterial = 1560365355;     // SKY_HAV_MAT_ICE, when the mesh doesn't say
-		constexpr int           kMaxPieces = 400;
+		constexpr int           kMaxPieces = 400;              // slabs in one mesh
+		constexpr std::size_t   kMaxParts = 20000;             // connected parts in one mesh, before they're sorted into slabs
+		constexpr double        kWeld = 1.0;                   // game units: vertices this close are joined
+		constexpr double        kFieldShare = 0.4;             // a field has two slabs at least this share of the biggest across
 
 		struct Bad : std::runtime_error
 		{
@@ -364,18 +367,13 @@ namespace nif
 			return ShapeMaterial(a_f, a_bodyShape);
 		}
 
-		// The connected pieces of a shape (by shared positions: a mesh splits vertices at its UV seams), as triangle lists.
+		// The connected pieces of a shape, as triangle lists. Vertices closer than kWeld count as one: a mesh splits its
+		// vertices at UV seams, and a sculpted one often has the edges of its parts only nearly meeting.
 		std::vector<std::vector<std::array<std::uint16_t, 3>>> Pieces(const Shape& a_s)
 		{
-			std::map<std::array<long long, 3>, int> weld;
-			std::vector<int>                        id(a_s.verts.size());
-			for (std::size_t i = 0; i < a_s.verts.size(); ++i) {
-				const auto                     p = Position(a_s.verts[i]);
-				const std::array<long long, 3> key{ std::llround(p[0] * 100.0), std::llround(p[1] * 100.0), std::llround(p[2] * 100.0) };
-				id[i] = weld.emplace(key, static_cast<int>(weld.size())).first->second;
-			}
-			std::vector<int> parent(weld.size());
-			for (std::size_t i = 0; i < parent.size(); ++i) {
+			const auto       n = a_s.verts.size();
+			std::vector<int> parent(n);
+			for (std::size_t i = 0; i < n; ++i) {
 				parent[i] = static_cast<int>(i);
 			}
 			auto find = [&](int a) {
@@ -385,14 +383,44 @@ namespace nif
 				}
 				return a;
 			};
+			auto join = [&](int a, int b) {
+				a = find(a);
+				b = find(b);
+				if (a != b) {
+					parent[b] = a;
+				}
+			};
+			std::vector<Vec3>                                     pos(n);
+			std::map<std::array<long long, 3>, std::vector<int>> grid;
+			for (std::size_t i = 0; i < n; ++i) {
+				pos[i] = Position(a_s.verts[i]);
+				const std::array<long long, 3> cell{ static_cast<long long>(std::floor(pos[i][0] / kWeld)), static_cast<long long>(std::floor(pos[i][1] / kWeld)),
+					static_cast<long long>(std::floor(pos[i][2] / kWeld)) };
+				for (long long dx = -1; dx <= 1; ++dx) {
+					for (long long dy = -1; dy <= 1; ++dy) {
+						for (long long dz = -1; dz <= 1; ++dz) {
+							const auto it = grid.find({ cell[0] + dx, cell[1] + dy, cell[2] + dz });
+							if (it == grid.end()) {
+								continue;
+							}
+							for (const int j : it->second) {
+								const double ex = pos[i][0] - pos[j][0], ey = pos[i][1] - pos[j][1], ez = pos[i][2] - pos[j][2];
+								if (ex * ex + ey * ey + ez * ez <= kWeld * kWeld) {
+									join(j, static_cast<int>(i));
+								}
+							}
+						}
+					}
+				}
+				grid[cell].push_back(static_cast<int>(i));
+			}
 			for (const auto& t : a_s.tris) {
-				const int a = find(id[t[0]]), b = find(id[t[1]]), c = find(id[t[2]]);
-				parent[b] = a;
-				parent[find(c)] = a;
+				join(t[0], t[1]);
+				join(t[0], t[2]);
 			}
 			std::map<int, std::vector<std::array<std::uint16_t, 3>>> groups;
 			for (const auto& t : a_s.tris) {
-				groups[find(id[t[0]])].push_back(t);
+				groups[find(t[0])].push_back(t);
 			}
 			std::vector<std::vector<std::array<std::uint16_t, 3>>> out;
 			for (auto& [root, tris] : groups) {
@@ -575,10 +603,12 @@ namespace nif
 				(s.alpha >= 0 ? seeThrough : opaque).push_back(c);
 			}
 
-			// The pieces of each opaque shape. A slab reaches down through the water line (the root's z = 0, where the
-			// game sets a floe); a piece lying on top of one (a snow cap, a chunk of ice) goes with the slab under it,
-			// and one with no slab under it stays where it is. A mesh with nothing through z = 0 (made to be placed
-			// some other way) has every piece taken as a slab.
+			// The parts of each opaque shape. A slab reaches down through the water line (the root's z = 0, where the
+			// game sets a floe) and is at least a_minPiece across; a part lying on top of one (a snow cap, a chunk of
+			// ice) goes with the slab under it, and one with no slab under it (a chip of ice in the water) stays where it
+			// is. A mesh with nothing through z = 0 (made to be placed some other way) has every part taken as a slab.
+			// It's only a field if at least two slabs come near the biggest one in size: one floe with chips of ice
+			// round it is left whole.
 			struct Piece
 			{
 				std::int32_t                              shape;
@@ -610,8 +640,16 @@ namespace nif
 					p.slab = true;
 				}
 			}
-			if (static_cast<int>(pieces.size()) > kMaxPieces) {
-				throw Bad(std::to_string(pieces.size()) + " pieces, too many");
+			auto across = [](const Piece& a_p) { return (std::min)(a_p.hi[0] - a_p.lo[0], a_p.hi[1] - a_p.lo[1]); };
+			double biggest = 0.0;
+			for (auto& p : pieces) {
+				p.slab = p.slab && across(p) >= a_minPiece;
+				if (p.slab) {
+					biggest = (std::max)(biggest, across(p));
+				}
+			}
+			if (pieces.size() > kMaxParts) {
+				throw Bad(std::to_string(pieces.size()) + " parts, too many");
 			}
 			// each slab with what lies on it; -1: stays where it is
 			std::vector<int> group(pieces.size(), -1);
@@ -636,12 +674,15 @@ namespace nif
 				}
 			}
 			for (const int sl : slabs) {
-				if ((std::max)(pieces[sl].hi[0] - pieces[sl].lo[0], pieces[sl].hi[1] - pieces[sl].lo[1]) >= a_minPiece) {
+				if (across(pieces[sl]) >= kFieldShare * biggest) {
 					++result.bigPieces;
 				}
 			}
 			if (result.bigPieces < 2) {
-				throw Bad("it's one piece");
+				throw Bad(slabs.size() > 1 ? "it's one floe with smaller bits round it" : "it's one piece");
+			}
+			if (static_cast<int>(slabs.size()) > kMaxPieces) {
+				throw Bad(std::to_string(slabs.size()) + " slabs, too many");
 			}
 
 			// the blocks kept as they are, renumbered: the root's extra data, the slush shapes, the shapes' properties
@@ -670,7 +711,7 @@ namespace nif
 			}
 			for (const auto c : opaque) {
 				const Shape s = ReadShape(blocks[c]);
-				keepBlock(s.shader);
+				keepBlock(s.shader);  // the first shape made from it uses it, the others a copy (see shaderFor)
 				keepBlock(s.alpha);
 			}
 			for (std::size_t k = 0; k < keep.size(); ++k) {  // texture sets of the lighting shaders
@@ -743,6 +784,21 @@ namespace nif
 			for (const auto c : seeThrough) {
 				children.push_back(remap(c));
 			}
+			// Each shape needs a shader property of its own: the game draws only one of the shapes sharing one. The
+			// texture set can be shared.
+			std::unordered_map<std::int32_t, bool> shaderTaken;
+			for (const auto c : seeThrough) {
+				shaderTaken[ReadShape(blocks[c]).shader] = true;
+			}
+			auto shaderFor = [&](std::int32_t a_old) {
+				const auto kept = remap(a_old);
+				if (a_old < 0 || !shaderTaken[a_old]) {
+					shaderTaken[a_old] = true;
+					return kept;
+				}
+				const auto copy = a_out.blocks[kept];
+				return addBlock(copy.type, copy.data);
+			};
 			// one shape (in the field's own coordinates, under a_at) from some triangles of a source shape
 			auto subShape = [&](const Piece& a_piece, const std::vector<std::array<std::uint16_t, 3>>& a_tris, const Vec3& a_at) {
 				const Shape                src = ReadShape(blocks[a_piece.shape]);
@@ -758,7 +814,7 @@ namespace nif
 				}
 				Shape s = src;
 				s.av.collision = -1;
-				s.shader = remap(src.shader);
+				s.shader = shaderFor(src.shader);
 				s.alpha = remap(src.alpha);
 				for (int k = 0; k < 3; ++k) {
 					s.av.trans[k] = static_cast<float>(src.av.trans[k] - a_at[k]);

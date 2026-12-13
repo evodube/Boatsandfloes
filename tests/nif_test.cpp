@@ -6,6 +6,7 @@
 #include "../src/nif/Hull.h"
 #include "../src/nif/Nif.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -269,6 +270,15 @@ int main(int argc, char** argv)
 			}
 		}
 		Check(refsOk, "...every reference points at the right kind of block");
+		std::vector<std::int32_t> shaders;
+		for (const auto& b : back.blocks) {
+			if (b.type == "BSTriShape") {
+				shaders.push_back(I32(b.data, 4 + 4 + 0 + 4 + 4 + 52 + 4 + 16 + 4));
+			}
+		}
+		std::sort(shaders.begin(), shaders.end());
+		Check(shaders.size() == 3 && std::adjacent_find(shaders.begin(), shaders.end()) == shaders.end(),
+			"...each shape with a shader property of its own (the game draws only one of shapes sharing one)");
 		Check(hullsOk, "...each hull is its box (8 corners, 6 sides) in the field's ice material");
 		Check(namesOk, "...and the shapes keep their names (texture swaps still find them)");
 
@@ -311,6 +321,36 @@ int main(int argc, char** argv)
 			}
 		}
 		Check(capNode == 1, "...in the same shape under the slab's node");
+
+		// one big floe with chips of ice round it (a 3D floe replacer) is one floe, not a field
+		File chipped = Field();
+		{
+			std::vector<std::array<float, 3>>         iv;
+			std::vector<std::array<std::uint16_t, 3>> it;
+			Box(iv, it, { -900, -800, -40 }, { 800, 900, 30 });
+			for (int k = 0; k < 12; ++k) {
+				const float x = -1000.f + 170.f * static_cast<float>(k);
+				Box(iv, it, { x, 1000, -5 }, { x + 60, 1070, 5 });  // a chip in the water, ~0.9 m
+			}
+			chipped.blocks[2].data = Shape(2, 3, -1, iv, it);
+		}
+		File       chippedOut;
+		const auto rch = SplitIntoPieces(chipped, chippedOut, 56.0f);
+		Check(!rch.split, "one big floe with small chips of ice round it is left whole");
+
+		// a slab sculpted in parts whose edges only nearly meet is still one slab
+		File seams = Field();
+		{
+			std::vector<std::array<float, 3>>         iv;
+			std::vector<std::array<std::uint16_t, 3>> it;
+			Box(iv, it, { -500, -200, -80 }, { -300, 200, 30 });
+			Box(iv, it, { -299.6f, -200, -80 }, { -100, 200, 30 });  // 0.4 units off its neighbour
+			Box(iv, it, { 100, -150, -60 }, { 450, 250, 25 });
+			seams.blocks[2].data = Shape(2, 3, -1, iv, it);
+		}
+		File       seamsOut;
+		const auto rs = SplitIntoPieces(seams, seamsOut, 56.0f);
+		Check(rs.split && rs.pieces == 2, "parts of a slab whose edges nearly meet stay one slab");
 
 		File noCol = Field();
 		std::memcpy(noCol.blocks[0].data.data() + 4 + 4 + 4 + 4 + 4 + 52, "\xff\xff\xff\xff", 4);  // root collision: none

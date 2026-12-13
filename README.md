@@ -17,8 +17,12 @@ armour. Big floes barely move.
   is installed, vanilla, replacer or a mod's own field) and, if it's made of separate slabs, a copy is written to
   `Data/meshes/Hearthfloat/Split/` with each slab under its own node and its own fixed collision (its convex hull, the
   mesh's own ice material); the floes using it are pointed at the copy. Geometry is vertex-for-vertex the source's; the
-  slush and anything see-through stay on the root. A slab is a piece of geometry that crosses the waterline; stray bits
-  (a snow cap, a chunk on top) go with the slab under them. `cache.txt` there records each source's hash, so a copy is
+  slush and anything see-through stay on the root. A slab is a part of the geometry that crosses the waterline and is at
+  least `MinLength` across (vertices within 1 unit count as joined, so a sculpted slab whose parts only nearly meet is
+  one); stray bits (a snow cap, a chunk on top) go with the slab under them, chips in the water stay where they are. A
+  mesh is only a field if two slabs come within 40% of the biggest one's size: a single floe with chips of ice round it
+  (as 3D floe replacers make them) is left whole. Every shape in the copy gets a shader property of its own (the game
+  draws only one of the shapes sharing one; texture sets can be shared). `cache.txt` there records each source's hash, so a copy is
   only remade when its mesh (or the splitter) changes. Meshes the splitter doesn't understand (skinned, animated,
   anything but plain shapes under the root) are left whole, and the log says why. Nothing is shipped or overwritten.
 - **The physics** (`src/sim/Float.cpp`, tested by `tests/float_test.cpp`): heave, roll and pitch around where it floats,

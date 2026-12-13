@@ -12,7 +12,7 @@ namespace Split
 	namespace
 	{
 		// bump when the split meshes would come out differently: every copy is remade
-		constexpr std::uint32_t kSplitterVersion = 1;
+		constexpr std::uint32_t kSplitterVersion = 2;
 		constexpr float         kUnits = 69.991249f;  // game units per metre
 
 		const std::filesystem::path kFolder = "Data/meshes/Hearthfloat/Split";
@@ -76,16 +76,24 @@ namespace Split
 			if (!stream.good()) {
 				return std::nullopt;
 			}
-			std::vector<std::uint8_t>         data;
-			std::array<std::uint8_t, 1 << 16> buffer;
-			while (stream.stream && data.size() < (64u << 20)) {
+			if (!stream.stream) {
+				return std::nullopt;
+			}
+			// exactly the file's own bytes (its size from the stream), so the same mesh always hashes the same
+			const std::size_t total = stream.stream->totalSize;
+			if (total == 0 || total > (64u << 20)) {
+				return std::nullopt;
+			}
+			std::vector<std::uint8_t> data(total);
+			std::size_t               got = 0;
+			while (got < total) {
 				std::uint64_t n = 0;
-				if (stream.stream->DoRead(buffer.data(), buffer.size(), n) != RE::BSResource::ErrorCode::kNone || n == 0 || n > buffer.size()) {
+				if (stream.stream->DoRead(data.data() + got, total - got, n) != RE::BSResource::ErrorCode::kNone || n == 0) {
 					break;
 				}
-				data.insert(data.end(), buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(n));
+				got += static_cast<std::size_t>((std::min<std::uint64_t>)(n, total - got));
 			}
-			if (data.empty()) {
+			if (got != total) {
 				return std::nullopt;
 			}
 			return data;
@@ -180,6 +188,8 @@ namespace Split
 				}
 				if (record.pieces == 0) {
 					SKSE::log::info("meshes\\{} isn't split: {}", path, record.why);
+					std::error_code ec;
+					std::filesystem::remove(copy, ec);  // one made before, by an older splitter or from another mesh
 				}
 				records[path] = record;
 				changed = true;

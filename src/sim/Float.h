@@ -63,11 +63,6 @@ namespace floatsim
 		double heaveShare{ 1.0 };    // the sinking takes this share of `strength` (the tipping all of it)
 		double speed{ 1.0 };         // how quickly it answers: its rocking and bobbing this many times faster than the
 		                             // water alone would have it (how far it goes is the same)
-		double quickSize{ 0.0 };     // m, ice: a floe narrower than this answers quicker, in proportion (half as wide,
-		                             // twice as quick, at most), how far it goes the same; 0: off
-		double push{ 0.0 };          // someone landing on it moving, or jumping off, shoves it across the water: their
-		                             // momentum times this (0: off); the water slows it and it drifts back in time
-		double pushRange{ 1.0 };     // m: the furthest it goes from where it lay (it eases in towards this)
 	};
 
 	// How much of someone's weight is on it a_seconds after they stepped on: walking on, the weight comes over 0.3
@@ -89,7 +84,7 @@ namespace floatsim
 		double heave{ 0.0 };  // m, + = lower in the water
 		double roll{ 0.0 };   // rad, + = the +v side lower
 		double pitch{ 0.0 };  // rad, + = the +u side lower
-		// drifting on the water (from the swell, and from being shoved: see Push)
+		// drifting on the water (only ever from the swell: the weight on it doesn't push it sideways)
 		double surge{ 0.0 };  // m along u
 		double sway{ 0.0 };   // m along v
 		double yaw{ 0.0 };    // rad about the vertical, + = anticlockwise seen from above
@@ -119,8 +114,8 @@ namespace floatsim
 		double clearance{ 0.0 };
 	};
 
-	// Smoothly limits |a_x| to a_limit: unchanged below a_knee of it (60% unless given), easing in towards it above.
-	double SoftLimit(double a_x, double a_limit, double a_knee = 0.6);
+	// Smoothly limits |a_x| to a_limit: unchanged below 60% of it, easing in towards it above.
+	double SoftLimit(double a_x, double a_limit);
 
 	class Floater
 	{
@@ -136,10 +131,6 @@ namespace floatsim
 		// Someone lands on it at (u, v) falling at a_fallSpeed m/s (positive downwards), after the Step that first
 		// carries their weight.
 		void Impact(double a_u, double a_v, double a_mass, double a_fallSpeed);
-
-		// Someone of a_mass kg shoves it across the water at (a_vu, a_vv) m/s: landing on it moving gives their
-		// velocity, jumping off it minus theirs.
-		void Push(double a_mass, double a_vu, double a_vv);
 
 		// Moves the simulation on by a_dt seconds with these people on it.
 		void Step(double a_dt, const Load* a_loads, int a_count);
@@ -186,8 +177,6 @@ namespace floatsim
 		double _kp{ 1.0 };
 		Pose                  _pose{};
 		Pose                  _vel{};
-		// shoved across the water: where it is from where it lay (m) and how fast it's going
-		double _du{ 0.0 }, _dv{ 0.0 }, _dvu{ 0.0 }, _dvv{ 0.0 };
 		std::vector<DryPoint> _dry;
 		// the inertia of the last step, for impacts
 		double _lastMh{ 1.0 };

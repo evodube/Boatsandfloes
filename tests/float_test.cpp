@@ -43,16 +43,16 @@ namespace
 	Params IceParams()
 	{
 		Params p;
-		p.strength = 15.0;  // Strength 1 in the INI
+		p.strength = 100.0;  // Strength 1 in the INI
 		p.maxTilt = Rad(22.0);
-		p.awash = 0.30;
+		p.awash = 0.10;
+		p.sizeRef = 8.0;
+		p.heaveShare = 0.15;
+		p.speed = 2.0;
 		p.limitRise = true;
-		p.heaveDamping = 0.10;
-		p.rockDamping = 0.12;
-		p.landing = 2.0;
-		p.push = 4.0;
-		p.pushRange = 1.0;
-		p.quickSize = 6.0;
+		p.heaveDamping = 0.07;
+		p.rockDamping = 0.15;
+		p.landing = 2.5;
 		return p;
 	}
 
@@ -157,7 +157,7 @@ int main()
 		const double large = Make(LargeFloe(), IceParams()).Static(0.0, 3.0, 90.0, 1.2).roll;
 		const double huge = Make(HugeFloe(), IceParams()).Static(0.0, 8.25, 90.0, 1.2).roll;
 		Check(small > medium && medium > large && large > 2.0 * huge, "a small slab tips more than a big one (each at 3/4 of the way to its edge)");
-		Check(small < IceParams().maxTilt, "...but someone near a small slab's edge doesn't send it past its limit");
+		Check(small < 0.6 * IceParams().maxTilt, "...but someone at a small slab's edge never sends it to its limit (it tips smoothly)");
 		Check(Deg(huge) < 1.0, "a huge slab barely moves (under a degree)");
 	}
 
@@ -201,9 +201,9 @@ int main()
 		const Run jump = Simulate(jumped, loads, 4.0);
 		std::printf("      (6 m slab, 90 kg 1.5 m from the middle: walking on peaks at %.1f degrees and %.1f cm, jumping on at %.1f and %.1f)\n",
 			Deg(walk.maxRoll), walk.maxHeave * 100.0, Deg(jump.maxRoll), jump.maxHeave * 100.0);
-		Check(jump.maxRoll > walk.maxRoll * 1.15, "jumping onto it tips it further than walking on");
-		Check(jump.maxHeave > walk.maxHeave * 1.15, "...and sinks it further");
-		const Run later = Simulate(jumped, loads, 60.0);
+		Check(jump.maxRoll > walk.maxRoll * 1.3, "jumping onto it tips it further than walking on");
+		Check(jump.maxHeave > walk.maxHeave * 1.3, "...and sinks it further");
+		const Run later = Simulate(jumped, loads, 20.0);
 		const Pose s = jumped.Static(0.0, 1.5, 90.0, 1.2);
 		Check(Near(later.end.roll, s.roll) && Near(later.end.heave, s.heave), "after the landing it settles where standing would");
 		Floater calm = Make(MediumFloe(), IceParams());
@@ -415,7 +415,7 @@ int main()
 			{ "slab 14 x 22 m", HugeFloe(), IceParams(), 4.5 },
 			{ "thin floe 8 x 9 m", SheetFloe(), IceParams(), 3.0 },
 		};
-		std::printf("\n%-24s %-14s %8s %8s %9s %8s %8s %8s\n", "hull", "who", "dip cm", "tilt", "shown", "period", "landing", "jump cm");
+		std::printf("\n%-24s %-14s %8s %8s %9s %8s %8s\n", "hull", "who", "dip cm", "tilt", "shown", "period", "landing");
 		for (const auto& c : cases) {
 			for (const auto& [who, kg] : { std::pair{ "no armour", 75.0 }, std::pair{ "light armour", 92.0 }, std::pair{ "heavy armour", 131.0 } }) {
 				Floater f = Make(c.hull, c.params);
@@ -457,54 +457,14 @@ int main()
 					j.Step(1.0 / 60.0, me.data(), 1);
 					peak = std::fmax(peak, std::fabs(across(j.Shown(0.0, {}))));
 				}
-				// the most it drops jumping on in the middle
-				Floater d = Make(c.hull, c.params);
-				const std::vector<Load> mid{ { 0.0, 0.0, kg, 0.5 * c.hull.freeboard + 1.0 } };
-				d.Step(1.0 / 60.0, mid.data(), 1);
-				d.Impact(0.0, 0.0, kg, 4.0);
-				double drop = 0.0;
-				for (double u = 0.0; u < 4.0; u += 1.0 / 60.0) {
-					d.Step(1.0 / 60.0, mid.data(), 1);
-					drop = std::fmax(drop, d.Shown(0.0, {}).heave);
-				}
 				Floater shownF = Make(c.hull, c.params);
 				Simulate(shownF, me, 20.0);
-				std::printf("%-24s %-14s %8.1f %7.1f° %8.1f° %7.2fs %7.1f° %8.1f\n", c.name, who, s.heave * 100.0, Deg(std::fabs(across(e))),
-					Deg(std::fabs(across(shownF.Shown(0.0, {})))), second > 0.0 ? second - first : 0.0, Deg(peak), drop * 100.0);
+				std::printf("%-24s %-14s %8.1f %7.1f° %8.1f° %7.2fs %7.1f°\n", c.name, who, s.heave * 100.0, Deg(std::fabs(across(e))),
+					Deg(std::fabs(across(shownF.Shown(0.0, {})))), second > 0.0 ? second - first : 0.0, Deg(peak));
 			}
 		}
 		std::printf("(tilt: standing that far from the middle across the narrower side, settled; shown: after the limits; landing: the\n"
-		            " most it tips landing there from a normal jump; dip: standing in the middle; jump: the most it drops jumping on in the middle)\n\n");
-	}
-
-	// ---- shoved across the water
-	{
-		const Hull h = SmallFloe();
-		Floater    f = Make(h, IceParams());
-		f.Push(90.0, 5.0, 0.0);  // landing on it running
-		double far = 0.0, at2 = 0.0, at60 = 0.0;
-		const std::vector<Load> none;
-		for (double t = 0.0; t < 60.0; t += 1.0 / 60.0) {
-			f.Step(1.0 / 60.0, none.data(), 0);
-			const double d = f.Shown(0.0, {}).surge;
-			far = std::fmax(far, d);
-			if (t < 2.0) {
-				at2 = d;
-			}
-			at60 = d;
-		}
-		std::printf("      (3.5 m slab, 90 kg landing on it running at 5 m/s: slides %.0f cm, %.0f cm of it in 2 s, %.1f cm away a minute later)\n",
-			far * 100.0, at2 * 100.0, at60 * 100.0);
-		Check(far > 0.2 && far <= IceParams().pushRange + 1e-9, "landing on a small slab running shoves it across the water, within pushRange");
-		Check(std::fabs(at60) < 0.05 && f.Settled(), "...and it drifts back and comes to rest");
-		Floater big = Make(HugeFloe(), IceParams());
-		big.Push(90.0, 5.0, 0.0);
-		double bigFar = 0.0;
-		for (double t = 0.0; t < 10.0; t += 1.0 / 60.0) {
-			big.Step(1.0 / 60.0, none.data(), 0);
-			bigFar = std::fmax(bigFar, big.Shown(0.0, {}).surge);
-		}
-		Check(bigFar < 0.1 * far, "a huge slab barely moves");
+		            " most it tips landing there from a normal jump; dip: standing in the middle)\n\n");
 	}
 
 	std::printf("%s\n", g_failed ? "SOME TESTS FAILED" : "all tests passed");

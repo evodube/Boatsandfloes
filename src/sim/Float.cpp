@@ -100,6 +100,7 @@ namespace floatsim
 	{
 		_pose = {};
 		_vel = {};
+		_du = _dv = _dvu = _dvv = 0.0;
 		_loaded = false;
 	}
 
@@ -157,12 +158,45 @@ namespace floatsim
 		_loaded = true;
 	}
 
+	void Floater::Push(double a_mass, double a_vu, double a_vv)
+	{
+		const double share = (std::max)(_params.push, 0.0);
+		const double m = (std::max)(a_mass, 0.0);
+		if (share <= 0.0 || m <= 0.0) {
+			return;
+		}
+		// their momentum, into it and the water it carries along (a tenth of its own mass, sliding flat)
+		const double k = share * m / (_mass * 1.1 + m);
+		_dvu += k * std::clamp(a_vu, -12.0, 12.0);
+		_dvv += k * std::clamp(a_vv, -12.0, 12.0);
+	}
+
 	void Floater::Step(double a_dt, const Load* a_loads, int a_count)
 	{
 		if (!(a_dt > 0.0)) {
 			return;
 		}
 		a_dt = (std::min)(a_dt, 0.25);
+
+		// across the water: the water drags on it (more the faster it goes) and it drifts slowly back to where it lay,
+		// over half a minute or so, as loose ice settles back among the rest
+		if (_du != 0.0 || _dv != 0.0 || _dvu != 0.0 || _dvv != 0.0) {
+			const int    n = static_cast<int>(std::ceil(a_dt / kMaxStep));
+			const double h = a_dt / n;
+			const double home = 2.0 * kPi / 30.0;  // rad/s
+			for (int i = 0; i < n; ++i) {
+				const double speed = std::sqrt(_dvu * _dvu + _dvv * _dvv);
+				const double drag = 0.35 + 1.5 * speed;  // 1/s: slow drift lasts, a fast shove dies quickly
+				_dvu += (-home * home * _du - drag * _dvu) * h;
+				_dvv += (-home * home * _dv - drag * _dvv) * h;
+				_du += _dvu * h;
+				_dv += _dvv * h;
+			}
+			if (std::abs(_du) + std::abs(_dv) < 1e-4 && std::abs(_dvu) + std::abs(_dvv) < 1e-4) {
+				_du = _dv = _dvu = _dvv = 0.0;
+			}
+		}
+
 		const Terms t = Compute(a_loads, a_count);
 		_lastMh = t.mh;
 		_lastIr = t.ir;
@@ -237,6 +271,14 @@ namespace floatsim
 			p.surge = 0.5 * a_swell.swing * std::sin(w * t / 13.7 + 0.6 * ph + 1.2);
 			p.yaw = a_swell.turn * std::clamp(10.0 / longest, 0.3, 1.0) *
 			        (0.7 * std::sin(w * t / 15.1 + 1.4 * ph) + 0.3 * std::sin(w * t / 23.7 + 0.3 * ph + 0.9));
+		}
+
+		// shoved across the water, no further than pushRange from where it lay
+		if (_du != 0.0 || _dv != 0.0) {
+			const double d = std::sqrt(_du * _du + _dv * _dv);
+			const double r = SoftLimit(d, (std::max)(_params.pushRange, 0.05), 0.5) / d;
+			p.surge += _du * r;
+			p.sway += _dv * r;
 		}
 
 		// no further than maxTilt either way
@@ -321,7 +363,8 @@ namespace floatsim
 		constexpr double kPos = 1e-4;  // 0.1 mm, 0.006 degrees
 		constexpr double kVel = 1e-3;
 		return !_loaded && std::abs(_pose.heave) < kPos && std::abs(_pose.roll) < kPos && std::abs(_pose.pitch) < kPos &&
-		       std::abs(_vel.heave) < kVel && std::abs(_vel.roll) < kVel && std::abs(_vel.pitch) < kVel;
+		       std::abs(_vel.heave) < kVel && std::abs(_vel.roll) < kVel && std::abs(_vel.pitch) < kVel && _du == 0.0 && _dv == 0.0 &&
+		       _dvu == 0.0 && _dvv == 0.0;
 	}
 
 	Pose Floater::Static(double a_u, double a_v, double a_mass, double a_height) const

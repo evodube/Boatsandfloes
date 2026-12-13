@@ -34,13 +34,14 @@ armour. Big floes barely move.
 - **The physics** (`src/sim/Float.cpp`, tested by `tests/float_test.cpp`): heave, roll and pitch around where it floats,
   each a spring (the water it pushes away: the waterplane area and its second moments) and a damper. Whoever stands on
   it is a load where their feet are; standing high up takes stability away. So a small slab tips a lot under someone
-  at its edge and a big one barely moves. `Strength` multiplies the push of the weight (7 times for boats, 100 for ice
-  at 1: Skyrim's rowboat is 9.7 m long and a 6 m slab weighs 40 tonnes), not the water. A boat longer than
+  at its edge and a big one barely moves. `Strength` multiplies the push of the weight (7 times for boats, 15 for ice
+  at 1: Skyrim's rowboat is 9.7 m long, so the water alone would barely let it move), not the water. A boat longer than
   `FullLength` (10 m) takes that push less and less (twice as long, half), on top of what its own size does: a
-  longboat barely dips under you. Ice takes it for an 8 m slab; a narrower one less, with its width to the power 2.5
-  (a 3 m slab 9 degrees under someone near its edge, 6 m 7, 8 m 6), so small slabs never go straight over to
-  `MaxTilt`. Floes sink by 15% of that push (15-26 cm on the smallest slab, bouncing: HeaveDamping 0.07, RockDamping 0.15) and rock twice as fast as the water alone would have them
-  (inertia divided by four: about 2 s from side to side, not 4), so they answer within a second. Landing from a jump adds the fall's momentum; walking on hands the weight over in 0.3 seconds. A
+  longboat barely dips under you. Ice floats as itself: each floe weighs what ice its size and thickness would and
+  bobs and rocks at the pace that gives it (3.5-4 s from side to side, as a real slab does), with nothing else
+  scaled: a 3 m slab dips 15-26 cm and tips up to `MaxTilt` near its edge, a 6 m one sways 2-4 degrees, a 14 x 22 m
+  one barely moves. Landing on a floe moving, or jumping off it, shoves it across the water with your momentum
+  (times `Push`, 4 at 1: a 3.5 m slab slides about 20 cm); the water slows it and it drifts back over half a minute. Landing from a jump adds the fall's momentum; walking on hands the weight over in 0.3 seconds. A
   boat's low gunwale never goes under (`LowSide`), and **neither does its floor**: when a boat is found, its model is read
   once from its file and the top of its triangles found under 45 points (9 along, 5 across: its floor, seats and
   gunwales as you see them; crates in it don't count) to know how high each sits above the water (not by casting rays

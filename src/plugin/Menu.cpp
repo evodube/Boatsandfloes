@@ -80,6 +80,8 @@ namespace Menu
 			Changed(UI::SliderFloat("Low edge goes under by##ice", &v.iceAwash, 0.0f, 80.0f, "%.0f cm"));
 			Hint("Thin floes (sheets of ice on the water) also never lift an edge higher than they're deep.");
 			Changed(UI::SliderFloat("Landing##ice", &v.iceLanding, 0.0f, 4.0f, "x%.2f"));
+			Changed(UI::SliderFloat("Shoved across the water##ice", &v.icePush, 0.0f, 4.0f, "x%.2f"));
+			Hint("Landing on a floe running, or jumping off one, pushes it across the water; it drifts back in time.");
 			Hint("How hard jumping onto one tips it.");
 			Changed(UI::SliderFloat("Rocking dies down##ice", &v.iceRockDamping, 0.03f, 1.0f, "%.2f"));
 			Changed(UI::SliderFloat("Bobbing dies down##ice", &v.iceHeaveDamping, 0.03f, 1.0f, "%.2f"));

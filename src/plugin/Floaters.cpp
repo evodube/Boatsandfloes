@@ -258,6 +258,7 @@ namespace Floaters
 		struct Hit
 		{
 			double u, v, mass, fall;
+			double vu, vv;  // how fast they were going across it (m/s)
 		};
 
 		struct Floater
@@ -333,6 +334,12 @@ namespace Floaters
 			bool          havePrev{ false };
 			bool          airborne{ false };
 			float         fall{ 0.0f };      // fastest fall (m/s) of the jump in progress
+			float         prevX{ 0.0f };
+			float         prevY{ 0.0f };
+			float         airVx{ 0.0f };     // how fast they were going across the ground in the air (m/s)
+			float         airVy{ 0.0f };
+			std::uint64_t leftFrom{ 0 };     // the one they just jumped off, still to be shoved back
+			double        leftAt{ -100.0 };
 			float         lastFall{ 0.0f };  // ...and of the last one, kept a moment after touching down
 			double        touchdown{ -100.0 };
 			std::uint64_t on{ 0 };
@@ -1369,7 +1376,11 @@ namespace Floaters
 			auto& tr = g_tracks[id];
 			tr.seen = g_time;
 			const float vz = tr.havePrev ? (pos.z - tr.prevZ) / a_dt / kUnits : 0.0f;
+			const float vx = tr.havePrev ? (pos.x - tr.prevX) / a_dt / kUnits : 0.0f;
+			const float vy = tr.havePrev ? (pos.y - tr.prevY) / a_dt / kUnits : 0.0f;
 			tr.prevZ = pos.z;
+			tr.prevX = pos.x;
+			tr.prevY = pos.y;
 			tr.havePrev = true;
 
 			const auto state = ctrl->context.currentState;
@@ -1377,6 +1388,21 @@ namespace Floaters
 			const bool airborne = state == StateType::kInAir || state == StateType::kJumping;
 			if (airborne) {
 				tr.fall = (std::max)(tr.fall, -vz);
+				tr.airVx = vx;
+				tr.airVy = vy;
+				if (!tr.airborne && tr.on && g_time - tr.lastOn < 0.3) {
+					tr.leftFrom = tr.on;  // jumped off it: it's shoved back once they're on their way
+					tr.leftAt = g_time;
+				}
+				if (tr.leftFrom && g_time - tr.leftAt > 0.05) {
+					if (const auto it = g_floaters.find(tr.leftFrom); it != g_floaters.end() && tr.mass > 0.0f) {
+						auto&        f = it->second;
+						const double vu = (vx * f.axisU.x + vy * f.axisU.y);
+						const double vv = (vx * f.axisV.x + vy * f.axisV.y);
+						f.sim.Push(tr.mass, -vu, -vv);
+					}
+					tr.leftFrom = 0;
+				}
 			} else if (grounded && tr.airborne) {
 				tr.lastFall = tr.fall;
 				tr.touchdown = g_time;
@@ -1408,7 +1434,9 @@ namespace Floaters
 			float landedAt = 0.0f;
 			if (fresh && tr.landed) {
 				landedAt = tr.lastFall;
-				on->hits.push_back({ u, v, tr.mass, tr.lastFall });
+				const double vu = tr.airVx * on->axisU.x + tr.airVy * on->axisU.y;
+				const double vv = tr.airVx * on->axisV.x + tr.airVy * on->axisV.y;
+				on->hits.push_back({ u, v, tr.mass, tr.lastFall, vu, vv });
 				tr.lastFall = 0.0f;
 			}
 
@@ -1463,6 +1491,7 @@ namespace Floaters
 				f.sim.Step(a_dt, f.loads.data(), static_cast<int>(f.loads.size()));
 				for (const auto& h : f.hits) {
 					f.sim.Impact(h.u, h.v, h.mass, h.fall);
+					f.sim.Push(h.mass, h.vu, h.vv);
 				}
 				const bool  loaded = !f.loads.empty();
 				const bool  settled = !loaded && f.sim.Settled();

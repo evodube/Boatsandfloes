@@ -383,16 +383,20 @@ int main(int argc, char** argv)
 			shapeVerts.push_back(VertsOf(chippedOut.blocks[i]));
 		}
 		std::sort(shapeVerts.begin(), shapeVerts.end());
-		Check(shapeVerts == std::vector<int>{ 4, 8, 96 } && Count(chippedOut, "NiNode") == 1,
+		Check(shapeVerts == std::vector<int>{ 4, 8, 96 },
 			"...and the chips stay where they are, not in it (drawn: slush 4, floe 8, chips 96 vertices)");
 		std::int32_t floeNode = -1;
+		int          stays = 0;
 		for (std::size_t i = 0; i < chippedOut.blocks.size(); ++i) {
 			if (chippedOut.blocks[i].type == "NiNode") {
-				floeNode = static_cast<std::int32_t>(i);
+				const auto name = chippedOut.strings[I32(chippedOut.blocks[i].data, 0)];
+				floeNode = name == "HFPiece000" ? static_cast<std::int32_t>(i) : floeNode;
+				stays += name.starts_with("HFStay");
 			}
 		}
+		Check(stays == 12, "...and each chip keeps collision of its own, holding still (12)");
 		const auto& coBlock = chippedOut.blocks[7];  // the field's own collision object, kept where it was
-		Check(coBlock.type == "bhkCollisionObject" && I32(coBlock.data, 0) == floeNode && Count(chippedOut, "bhkConvexVerticesShape") == 1 &&
+		Check(coBlock.type == "bhkCollisionObject" && I32(coBlock.data, 0) == floeNode && Count(chippedOut, "bhkConvexVerticesShape") == 1 + stays &&
 				  I32(chippedOut.blocks[0].data, 4 + 4 + 4 + 4 + 4 + 52) == -1,
 			"...the floe keeps its own collision (moved onto its node), the root none");
 		File        chippedBack;

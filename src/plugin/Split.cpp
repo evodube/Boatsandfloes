@@ -12,7 +12,7 @@ namespace Split
 	namespace
 	{
 		// bump when the split meshes would come out differently: every copy is remade
-		constexpr std::uint32_t kSplitterVersion = 4;
+		constexpr std::uint32_t kSplitterVersion = 5;
 		constexpr float         kUnits = 69.991249f;  // game units per metre
 
 		const std::filesystem::path kFolder = "Data/meshes/Hearthfloat/Split";

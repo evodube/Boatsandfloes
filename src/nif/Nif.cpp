@@ -22,6 +22,7 @@ namespace nif
 		constexpr float         kHavokScale = 69.99f;          // game units per Havok unit in Skyrim's collision data
 		constexpr std::uint32_t kIceMaterial = 1560365355;     // SKY_HAV_MAT_ICE, when the mesh doesn't say
 		constexpr int           kMaxPieces = 400;              // slabs in one mesh
+		constexpr int           kMaxStays = 400;               // clusters of pieces holding still with collision of their own
 		constexpr std::size_t   kMaxParts = 20000;             // connected parts in one mesh, before they're sorted into slabs
 		constexpr double        kWeld = 1.0;                   // game units: vertices this close are joined
 		constexpr std::uint32_t kBsxComplex = 1u << 3;         // BSXFlags: more than one collision object
@@ -690,50 +691,84 @@ namespace nif
 			return s;
 		}
 
-		// the outline of some points seen from above: their convex hull, anticlockwise (Andrew's monotone chain)
-		std::vector<std::array<double, 2>> Outline(std::vector<std::array<double, 2>> a_pts)
+		// A node that holds still with collision of its own: the hull of a_points (in the root's frame), for a part that
+		// stays where it is (a chip, a floe just under the water) and was covered by the field's one collision before.
+		// One too flat for a hull gets some depth below it. Returns the node, or -1.
+		std::int32_t FixedCollision(File& a_out, const std::string& a_name, const std::vector<Vec3>& a_points, std::uint32_t a_material,
+			const std::vector<std::uint8_t>& a_bodyBytes, std::uint16_t a_coFlags, float a_havokScale)
 		{
-			std::sort(a_pts.begin(), a_pts.end());
-			a_pts.erase(std::unique(a_pts.begin(), a_pts.end()), a_pts.end());
-			if (a_pts.size() < 3) {
-				return a_pts;
+			if (a_points.size() < 4) {
+				return -1;
 			}
-			auto cross = [](const std::array<double, 2>& o, const std::array<double, 2>& a, const std::array<double, 2>& b) {
-				return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+			Vec3 lo{ 1e30, 1e30, 1e30 }, hi{ -1e30, -1e30, -1e30 };
+			for (const auto& p : a_points) {
+				for (int k = 0; k < 3; ++k) {
+					lo[k] = (std::min)(lo[k], p[k]);
+					hi[k] = (std::max)(hi[k], p[k]);
+				}
+			}
+			const Vec3        centre{ (lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, 0.0 };
+			std::vector<Vec3> hk;
+			for (const auto& p : a_points) {
+				hk.push_back({ (p[0] - centre[0]) / a_havokScale, (p[1] - centre[1]) / a_havokScale, (p[2] - centre[2]) / a_havokScale });
+			}
+			Hull hull;
+			if (!ConvexHull(hk, hull)) {
+				const std::size_t n = hk.size();
+				for (std::size_t i = 0; i < n; ++i) {
+					hk.push_back({ hk[i][0], hk[i][1], hk[i][2] - 15.0 / a_havokScale });
+				}
+				if (!ConvexHull(hk, hull)) {
+					return -1;
+				}
+			}
+			auto add = [&](std::string a_type, std::vector<std::uint8_t> a_data) {
+				a_out.blocks.push_back({ std::move(a_type), std::move(a_data) });
+				return static_cast<std::int32_t>(a_out.blocks.size() - 1);
 			};
-			std::vector<std::array<double, 2>> hull(2 * a_pts.size());
-			std::size_t                        k = 0;
-			for (std::size_t i = 0; i < a_pts.size(); ++i) {
-				while (k >= 2 && cross(hull[k - 2], hull[k - 1], a_pts[i]) <= 0.0) {
-					--k;
-				}
-				hull[k++] = a_pts[i];
+			Out convex;
+			convex.Put(a_material);
+			convex.Put(0.01f);
+			for (int k = 0; k < 6; ++k) {
+				convex.Put(std::uint32_t{ 0 });
 			}
-			for (std::size_t i = a_pts.size() - 1, t = k + 1; i > 0; --i) {
-				while (k >= t && cross(hull[k - 2], hull[k - 1], a_pts[i - 1]) <= 0.0) {
-					--k;
-				}
-				hull[k++] = a_pts[i - 1];
+			convex.Put(static_cast<std::uint32_t>(hull.corners.size()));
+			for (const auto& c : hull.corners) {
+				convex.Put(static_cast<float>(c[0]));
+				convex.Put(static_cast<float>(c[1]));
+				convex.Put(static_cast<float>(c[2]));
+				convex.Put(0.0f);
 			}
-			hull.resize(k - 1);
-			return hull;
+			convex.Put(static_cast<std::uint32_t>(hull.planes.size()));
+			for (const auto& p : hull.planes) {
+				convex.Put(static_cast<float>(p.normal[0]));
+				convex.Put(static_cast<float>(p.normal[1]));
+				convex.Put(static_cast<float>(p.normal[2]));
+				convex.Put(static_cast<float>(p.offset));
+			}
+			const auto convexIndex = add("bhkConvexVerticesShape", std::move(convex.data));
+			auto       body = a_bodyBytes;
+			std::memcpy(body.data(), &convexIndex, 4);
+			const float zero[4]{ 0, 0, 0, 0 }, identity[4]{ 0, 0, 0, 1 };
+			std::memcpy(body.data() + 52, zero, 16);
+			std::memcpy(body.data() + 68, identity, 16);
+			const auto bodyIndex = add("bhkRigidBody", std::move(body));
+			Node node;
+			node.av.name = static_cast<std::int32_t>(a_out.strings.size());
+			a_out.strings.push_back(a_name);
+			node.av.flags = 14;
+			node.av.trans[0] = static_cast<float>(centre[0]);
+			node.av.trans[1] = static_cast<float>(centre[1]);
+			const auto nodeIndex = add("NiNode", {});
+			Out        co;
+			co.Put(nodeIndex);
+			co.Put(a_coFlags);
+			co.Put(bodyIndex);
+			node.av.collision = add("bhkCollisionObject", std::move(co.data));
+			a_out.blocks[nodeIndex].data = WriteNode(node);
+			return nodeIndex;
 		}
 
-		// inside an anticlockwise convex outline (on its edge counts)
-		bool Inside(const std::vector<std::array<double, 2>>& a_outline, const std::array<double, 2>& a_p)
-		{
-			if (a_outline.size() < 3) {
-				return false;
-			}
-			for (std::size_t i = 0; i < a_outline.size(); ++i) {
-				const auto& a = a_outline[i];
-				const auto& b = a_outline[(i + 1) % a_outline.size()];
-				if ((b[0] - a[0]) * (a_p[1] - a[1]) - (b[1] - a[1]) * (a_p[0] - a[0]) < -1e-6) {
-					return false;
-				}
-			}
-			return true;
-		}
 	}
 
 	SplitResult SplitIntoPieces(const File& a_in, File& a_out, float a_minPiece)
@@ -865,33 +900,110 @@ namespace nif
 			if (static_cast<int>(slabs.size()) > kMaxPieces) {
 				throw Bad(std::to_string(slabs.size()) + " slabs, too many");
 			}
-			// A part lying on a slab (a snow cap, a lump of ice: all of it above the water, or all below, as the bottom
-			// of a sculpted slab can be) goes with it: its middle inside the slab's outline seen from above. A chip in
-			// the water beside one stays, however close.
-			std::vector<std::vector<std::array<double, 2>>> outlines;
+			// A part lying on a slab (a snow cap, a lump of ice) goes with it: its middle over the slab, and its bottom on
+			// the slab's top there (within 15 units). A floe beside a slab, in a notch of it or just under the water stays
+			// where it is (or is a slab of its own), however close.
+			std::vector<std::vector<std::array<double, 9>>> slabTris;
 			for (const int sl : slabs) {
 				const Shape                          src = ReadShape(blocks[pieces[sl].shape]);
-				std::vector<std::array<double, 2>> pts;
+				std::vector<std::array<double, 9>> tri;
 				for (const auto& t : pieces[sl].tris) {
-					for (const auto v : t) {
-						const auto p = UnderRoot(src.av, Position(src.verts[v]));
-						pts.push_back({ p[0], p[1] });
+					std::array<double, 9> w{};
+					for (int c = 0; c < 3; ++c) {
+						const auto p = UnderRoot(src.av, Position(src.verts[t[c]]));
+						w[3 * c] = p[0];
+						w[3 * c + 1] = p[1];
+						w[3 * c + 2] = p[2];
+					}
+					tri.push_back(w);
+				}
+				slabTris.push_back(std::move(tri));
+			}
+			auto topAt = [](const std::vector<std::array<double, 9>>& a_tris, double a_x, double a_y) {
+				double top = -1e30;
+				for (const auto& t : a_tris) {
+					const double d = (t[4] - t[7]) * (t[0] - t[6]) + (t[6] - t[3]) * (t[1] - t[7]);
+					if (std::abs(d) < 1e-9) {
+						continue;
+					}
+					const double w1 = ((t[4] - t[7]) * (a_x - t[6]) + (t[6] - t[3]) * (a_y - t[7])) / d;
+					const double w2 = ((t[7] - t[1]) * (a_x - t[6]) + (t[0] - t[6]) * (a_y - t[7])) / d;
+					const double w3 = 1.0 - w1 - w2;
+					if (w1 >= -1e-6 && w2 >= -1e-6 && w3 >= -1e-6) {
+						top = (std::max)(top, w1 * t[2] + w2 * t[5] + w3 * t[8]);
 					}
 				}
-				outlines.push_back(Outline(std::move(pts)));
-			}
+				return top;
+			};
 			for (std::size_t i = 0; i < pieces.size(); ++i) {
 				if (pieces[i].slab || isChip(pieces[i])) {
 					continue;
 				}
-				const std::array<double, 2> c{ (pieces[i].lo[0] + pieces[i].hi[0]) / 2.0, (pieces[i].lo[1] + pieces[i].hi[1]) / 2.0 };
+				const double cx = (pieces[i].lo[0] + pieces[i].hi[0]) / 2.0, cy = (pieces[i].lo[1] + pieces[i].hi[1]) / 2.0;
 				for (std::size_t g = 0; g < slabs.size(); ++g) {
-					if (Inside(outlines[g], c)) {
+					const double top = topAt(slabTris[g], cx, cy);
+					if (top > -1e29 && std::abs(pieces[i].lo[2] - top) <= 15.0 + 0.5 * (pieces[i].hi[2] - pieces[i].lo[2])) {
 						group[i] = static_cast<int>(g);
 						break;
 					}
 				}
 			}
+
+			// What stays where it is keeps collision of its own (fixed): each part of an opaque shape left on the root
+			// that's big enough to stand on.
+			auto stayCollision = [&](std::vector<std::int32_t>& a_children) {
+				// the parts left where they are, big enough to stand on, gathered into clusters: parts of the same shape
+				// within 40 units of each other (a patch of slush broken into bits) share one hull
+				std::vector<std::size_t> stay;
+				for (std::size_t i = 0; i < pieces.size(); ++i) {
+					if (group[i] < 0 && (std::max)(pieces[i].hi[0] - pieces[i].lo[0], pieces[i].hi[1] - pieces[i].lo[1]) >= 30.0) {
+						stay.push_back(i);
+					}
+				}
+				std::vector<std::size_t> parent(stay.size());
+				for (std::size_t k = 0; k < stay.size(); ++k) {
+					parent[k] = k;
+				}
+				auto find = [&](std::size_t a) {
+					while (parent[a] != a) {
+						parent[a] = parent[parent[a]];
+						a = parent[a];
+					}
+					return a;
+				};
+				for (std::size_t a = 0; a < stay.size(); ++a) {
+					for (std::size_t b = a + 1; b < stay.size(); ++b) {
+						const auto& p = pieces[stay[a]];
+						const auto& q = pieces[stay[b]];
+						if (p.shape == q.shape && p.lo[0] - 40.0 <= q.hi[0] && q.lo[0] - 40.0 <= p.hi[0] && p.lo[1] - 40.0 <= q.hi[1] && q.lo[1] - 40.0 <= p.hi[1]) {
+							parent[find(b)] = find(a);
+						}
+					}
+				}
+				std::map<std::size_t, std::vector<Vec3>> clusters;
+				for (std::size_t k = 0; k < stay.size(); ++k) {
+					const auto& piece = pieces[stay[k]];
+					const Shape src = ReadShape(blocks[piece.shape]);
+					auto&       pts = clusters[find(k)];
+					for (const auto& t : piece.tris) {
+						for (const auto v : t) {
+							pts.push_back(UnderRoot(src.av, Position(src.verts[v])));
+						}
+					}
+				}
+				int n = 0;
+				for (const auto& [root, pts] : clusters) {
+					if (n >= kMaxStays) {
+						break;
+					}
+					char name[32];
+					std::snprintf(name, sizeof(name), "HFStay%03d", n);
+					if (const auto node = FixedCollision(a_out, name, pts, material, bodyBytes, coFlags, kHavokScale); node >= 0) {
+						a_children.push_back(node);
+						++n;
+					}
+				}
+			};
 
 			// One floe with chips round it: the file as it was, its floe moved under a node of its own that takes the
 			// floe's own collision (exact, unlike a hull: a sculpted floe's top isn't flat), the chips left on the root.
@@ -955,6 +1067,7 @@ namespace nif
 					outRoot.children.push_back(c);
 				}
 				outRoot.children.push_back(floeIndex);
+				stayCollision(outRoot.children);
 				a_out.blocks[0].data = WriteNode(outRoot);
 				for (auto& b : a_out.blocks) {
 					if (b.type == "BSXFlags" && b.data.size() >= 8) {
@@ -1218,6 +1331,7 @@ namespace nif
 			if (made < (result.single ? 1 : 2)) {
 				throw Bad(result.single ? "the floe has no depth" : "fewer than two pieces have any depth");
 			}
+			stayCollision(children);
 
 			Node outRoot = root;
 			for (auto& e : outRoot.av.extra) {

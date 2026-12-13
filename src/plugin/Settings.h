@@ -31,7 +31,7 @@ namespace Settings
 		float iceStrength = 1.0f;
 		float iceMaxTilt = 22.0f;    // degrees
 		float iceAwash = 10.0f;      // cm: how far under the water its low edge may go
-		float iceHeaveDamping = 0.35f;
+		float iceHeaveDamping = 0.15f;
 		float iceRockDamping = 0.25f;
 		float iceLanding = 2.0f;
 

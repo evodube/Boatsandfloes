@@ -268,7 +268,7 @@ namespace Settings
 		if (a_kind == floatsim::Kind::kIce) {
 			p.strength = v.iceStrength * kIceBase;
 			p.sizeRef = 8.0;
-			p.heaveShare = 0.07;  // a slab sinks a few cm under you, not most of its height
+			p.heaveShare = 0.15;  // a slab sinks and bobs under you (15-26 cm on the smallest), not most of its height
 			p.speed = 2.0;        // and answers in a second, not two (its rocking twice as quick as the water alone)
 			p.limitRise = true;
 			p.maxTilt = v.iceMaxTilt * kDeg;

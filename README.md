@@ -1,6 +1,7 @@
 # Boats and Floes
 
-An SKSE plugin for Skyrim SE 1.5.97, AE 1.6.x and 1.7.x, and Skyrim VR 1.4.15: boats and ice floes that react to your weight. Step into a
+An SKSE plugin for Skyrim SE 1.5.97, AE 1.6.x and 1.7.x, and (a separate DLL, built with `-DBOATS_VR=ON` by
+`.github/workflows/build-vr.yml` into the `dist-vr` branch) Skyrim VR 1.4.15: boats and ice floes that react to your weight. Step into a
 rowboat and it dips and tilts towards your feet; jump onto a small ice floe and it tips, further the heavier your
 armour. Big floes barely move.
 

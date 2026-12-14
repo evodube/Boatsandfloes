@@ -4,11 +4,18 @@ project(BoatsAndFloes VERSION 0.6.5 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# ---- CommonLibSSE-NG (git submodule, the same commit as Hearthshatter): one DLL for SE 1.5.97, AE 1.6.x and 1.7.x,
-# and Skyrim VR 1.4.15
-set(ENABLE_SKYRIM_SE ON CACHE BOOL "" FORCE)
-set(ENABLE_SKYRIM_AE ON CACHE BOOL "" FORCE)
-set(ENABLE_SKYRIM_VR ON CACHE BOOL "" FORCE)
+# ---- CommonLibSSE-NG (git submodule, the same commit as Hearthshatter): one DLL for SE 1.5.97, AE 1.6.x and 1.7.x;
+# with -DBOATS_VR=ON, a separate one for Skyrim VR 1.4.15 (.github/workflows/build-vr.yml)
+option(BOATS_VR "Build the Skyrim VR DLL instead of the SE/AE one" OFF)
+if (BOATS_VR)
+    set(ENABLE_SKYRIM_SE OFF CACHE BOOL "" FORCE)
+    set(ENABLE_SKYRIM_AE OFF CACHE BOOL "" FORCE)
+    set(ENABLE_SKYRIM_VR ON CACHE BOOL "" FORCE)
+else()
+    set(ENABLE_SKYRIM_SE ON CACHE BOOL "" FORCE)
+    set(ENABLE_SKYRIM_AE ON CACHE BOOL "" FORCE)
+    set(ENABLE_SKYRIM_VR OFF CACHE BOOL "" FORCE)
+endif()
 set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory(extern/CommonLibSSE-NG EXCLUDE_FROM_ALL)
 include(extern/CommonLibSSE-NG/cmake/CommonLibSSE.cmake)

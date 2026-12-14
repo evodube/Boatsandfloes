@@ -83,6 +83,13 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	SKSE::log::info("Boats and Floes {} loaded (game {})", SKSE::PluginDeclaration::GetSingleton()->GetVersion().string("."sv),
 		REL::Module::get().version().string("."sv));
 
+#if !defined(ENABLE_SKYRIM_VR)
+	if (REL::Module::IsVR()) {
+		SKSE::log::error("This is the SE/AE build of Boats and Floes: Skyrim VR needs the VR download");
+		return false;
+	}
+#endif
+
 	Settings::Load();
 	if (!Settings::Get().enabled) {
 		SKSE::log::info("Turned off in BoatsAndFloes.ini (it can be turned on from the SKSE Menu Framework page)");

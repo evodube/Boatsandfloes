@@ -879,6 +879,37 @@ namespace Floaters
 			a_f.openDrift = open * (moored ? 0.1f : 1.0f);
 		}
 
+		// Whether all of something lies over the piece seen from above (every corner of its bounds within its footprint,
+		// give or take a little): a crate or a net in the boat does, a dock beside it or under it never does.
+		bool WithinFootprint(RE::TESObjectREFR* a_other, RE::NiAVObject* a_3D, const Floater& a_f, float a_halfL, float a_halfB)
+		{
+			constexpr float kSlack = 30.0f;  // units: a net hanging over the gunwale a little
+			const auto      lo = a_other->GetBoundMin();
+			const auto      hi = a_other->GetBoundMax();
+			if (!(hi.x > lo.x) && !(hi.y > lo.y)) {
+				// no bounds: its centre and size
+				const RE::NiPoint3 d = a_3D->worldBound.center - a_f.pivot;
+				const float        r = a_3D->worldBound.radius;
+				return std::abs(Dot(d, a_f.axisU)) + r <= a_halfL + kSlack && std::abs(Dot(d, a_f.axisV)) + r <= a_halfB + kSlack;
+			}
+			for (int i = 0; i < 8; ++i) {
+				const RE::NiPoint3 corner{ (i & 1) ? hi.x : lo.x, (i & 2) ? hi.y : lo.y, (i & 4) ? hi.z : lo.z };
+				const RE::NiPoint3 d = a_3D->world * corner - a_f.pivot;
+				if (std::abs(Dot(d, a_f.axisU)) > a_halfL + kSlack || std::abs(Dot(d, a_f.axisV)) > a_halfB + kSlack) {
+					return false;
+				}
+			}
+			return true;
+		}
+
+		// Never cargo, whatever lies over a boat: the structures boats are moored at.
+		bool IsMooring(const std::string& a_model)
+		{
+			static constexpr std::array kWords{ "dock", "pier", "jetty", "wharf", "boardwalk", "gangplank", "walkway" };
+			const auto m = Lower(a_model);
+			return std::any_of(kWords.begin(), kWords.end(), [&](const char* w) { return m.find(w) != std::string::npos; });
+		}
+
 		void FindRiders(RE::TESObjectREFR* a_ref, std::vector<Floater*>& a_pieces)
 		{
 			const auto tes = RE::TES::GetSingleton();
@@ -915,13 +946,16 @@ namespace Floaters
 					taken.insert(a_other->GetFormID());
 					return RE::BSContainer::ForEachResult::kContinue;
 				}
+				if (IsMooring(ModelOf(base))) {
+					return RE::BSContainer::ForEachResult::kContinue;
+				}
 				for (auto* f : a_pieces) {
 					const auto&        hull = f->sim.GetHull();
 					const RE::NiPoint3 d = at - f->pivot;
 					const float        u = Dot(d, f->axisU), v = Dot(d, f->axisV);
 					const float        halfL = 0.5f * static_cast<float>(hull.length) * kUnits, halfB = 0.5f * static_cast<float>(hull.beam) * kUnits;
 					if (std::abs(u) > halfL + 10.0f || std::abs(v) > halfB + 10.0f || at.z < f->bottomZ - 20.0f || at.z > f->topZ + 150.0f ||
-						other3D->worldBound.radius > (std::max)(halfL, halfB)) {
+						other3D->worldBound.radius > (std::max)(halfL, halfB) || !WithinFootprint(a_other, other3D, *f, halfL, halfB)) {
 						continue;
 					}
 					Rider r;

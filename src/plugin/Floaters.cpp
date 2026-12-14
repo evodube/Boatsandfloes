@@ -785,8 +785,15 @@ namespace Floaters
 			const RE::NiPoint3 lo = a_rope->GetBoundMin(), hi = a_rope->GetBoundMax();
 			const float        size[3]{ hi.x - lo.x, hi.y - lo.y, hi.z - lo.z };
 			const int          k = size[0] >= size[1] && size[0] >= size[2] ? 0 : (size[1] >= size[2] ? 1 : 2);
+			// only a short, thin rope tying a boat to a post (vanilla's is 2.6 m): not the ropes strung along a dock's edge
+			// (4.8 m), or a model of posts with rope between them
 			if (size[k] < 30.0f) {
 				return std::nullopt;
+			}
+			for (int i = 0; i < 3; ++i) {
+				if (i != k && size[i] > 60.0f) {
+					return std::nullopt;
+				}
 			}
 			RE::NiPoint3 e1 = (lo + hi) * 0.5f, e2 = e1;
 			(k == 0 ? e1.x : k == 1 ? e1.y : e1.z) = (k == 0 ? lo.x : k == 1 ? lo.y : lo.z);
@@ -794,7 +801,7 @@ namespace Floaters
 			const auto&  w = a_3D->world;
 			auto         toWorld = [&](const RE::NiPoint3& a_p) { return w.rotate * (a_p * w.scale) + w.translate; };
 			RE::NiPoint3 a = toWorld(e1), b = toWorld(e2);
-			if (Length(b - a) > 3000.0f) {
+			if (Length(b - a) > 350.0f) {
 				return std::nullopt;
 			}
 			for (auto* f : a_pieces) {

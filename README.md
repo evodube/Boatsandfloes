@@ -60,7 +60,8 @@ armour. Big floes barely move.
   carried too, and let go of as soon as something knocks them or you pick them up. The references' own positions are
   never touched: nothing goes into the save, and everything is put back exactly once it settles, when you leave, when
   it's turned off, and before a game loads. If the game or a script moves one, it's let go. **A rope tied to a boat**
-  (a model with one of `TetherWords`, one end on the boat and the other off it; its ends are the middles of the two
+  (a model with one of `TetherWords`, short and thin: at most 3.5 m long and 60 cm across, like the vanilla mooring rope;
+  not the ropes strung along a dock's edge; one end on the boat and the other off it; its ends are the middles of the two
   faces across its bounds' longest side) turns about its far end so the tied end follows the boat, stretched or
   shortened by at most 5%; its collision stays.
 - **Who stands on what**: the character controller's support body (a piece's own, or one riding on it: a crate in the

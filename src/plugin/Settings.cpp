@@ -164,7 +164,7 @@ namespace Settings
 	void Load()
 	{
 		Values v;
-		v.words = List("boat, floe, raft, canoe, kayak, skiff, dinghy, barge, pontoon");
+		v.words = List("boat, floe, raft, canoe, kayak, skiff, dinghy, barge, pontoon, longship, tradeship, knarr, drakkar");
 		v.iceWords = List("ice, floe");
 		v.exclude = List("wreck, anim, lod, chunk, frost, berg, house, dock, ramp, rack, rafter, craft");
 		v.tetherWords = List("rope");

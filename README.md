@@ -6,9 +6,14 @@ rowboat and it dips and tilts towards your feet; jump onto a small ice floe and 
 armour. Big floes barely move.
 
 - **What floats**: any static, movable static or activator whose model path has one of `[Models] Words` in it
-  (`boat`, `floe`, and for modded boats `raft`, `canoe`, `kayak`, `skiff`, `dinghy`, `barge`, `pontoon`) and none of
-  `Exclude` (wrecks, animated versions, icebergs, docks, rafters, crafting...), so modded boats and floes are found
-  without a list. A model floats as one piece when its root has the collision, or as several when the root's
+  (`boat`, `floe`, and for modded boats `raft`, `canoe`, `kayak`, `skiff`, `dinghy`, `barge`, `pontoon`, `longship`,
+  `tradeship`, `knarr`, `drakkar`) and none of `Exclude` (wrecks, animated versions, icebergs, docks, rafters,
+  crafting...), so modded boats and floes are found without a list. A word in the record's editor ID counts too (when
+  editor IDs are kept, e.g. by powerofthree's Tweaks). **Ship replacers**: the game's own boat and ship records
+  (ShipRowBoat01, ShipLongBoat01/02, their Anim versions, ShipLarge01, ShipLargeDaintySload01, Dragonborn's
+  DLC2ShipLongBoat01NoLOD) are boats whatever model a mod gives them (DK's Realistic Nord Ships points the longboats at
+  `BSTamriel\...\shipnordtradeship.nif`, with no boat word in it), and so is any other record showing one of their
+  models (its own ShipLongBoat03); their model still has to pass `Exclude`, and they're always boats, never ice. A model floats as one piece when its root has the collision, or as several when the root's
   children have collision of their own. Each piece must sit upright, partly in and partly out of the water, not
   resting on the ground (beached boats stay put: the land under its hull comes up to the water somewhere; a keel
   touching or sunk a little into a shallow bottom, as the game often places rowboats, still floats), be between 0.8 and 40 m long (the 31 m longboats float), and have fixed or keyframed
@@ -55,7 +60,8 @@ armour. Big floes barely move.
   too. Followers, NPCs and creatures standing on them count as well.
 - **Moving them**: each frame the piece's node is turned and lowered around its waterline, and every collision body
   under it (`bhkRigidBody::SetPositionAndRotation`, under the world lock) by the same amount, so you stand on what you
-  see. See-through parts lying on the water (a floe's slush) stay put. **Things lying in or on a piece** (in the same
+  see. See-through parts of a floe lying on the water (its slush) stay put; a boat's see-through parts are its hull
+  (Realistic Nord Ships' blended keel and waterline) and move with it. **Things lying in or on a piece** (in the same
   cell: nets, buckets, crates, sacks, loose items) move with it, collision included; loose ones the physics owns are
   carried too, and let go of as soon as something knocks them or you pick them up. The references' own positions are
   never touched: nothing goes into the save, and everything is put back exactly once it settles, when you leave, when

@@ -160,6 +160,45 @@ namespace Floaters
 
 		std::unordered_map<RE::FormID, std::int8_t> g_classes;  // -1: doesn't float, else a Kind
 
+		// The game's own boat and ship records. Ship replacers (DK's Realistic Nord Ships and the like) point these at
+		// meshes of their own, often with no word of ours in the path (BSTamriel\...\shipnordtradeship.nif for the
+		// longboats), so these are boats whatever model they have; the model still has to pass Exclude (the vanilla
+		// animated rowboats stay out) and everything a boat has to be in the water. Any other record showing one of their
+		// models is a boat too (a replacer's own copy of a record, Realistic Nord Ships' ShipLongBoat03).
+		bool IsGameBoat(const RE::TESForm* a_base, const std::string& a_lowerPath)
+		{
+			static const std::unordered_set<RE::FormID> ids = [] {
+				std::unordered_set<RE::FormID> set{
+					0x00050368,  // ShipRowBoat01
+					0x00089D23,  // ShipRowBoatAnim01
+					0x00089D2B,  // ShipRowBoatAnim010000 (movable static)
+					0x00050351,  // ShipLongBoat01
+					0x00097ED4,  // ShipLongBoat02
+					0x00089CD7,  // ShipLongBoatAnim01
+					0x00089D29,  // ShipLongBoatAnim010000 (movable static)
+					0x0004DD2D,  // ShipLarge01 (longer than MaxLength as the game has it)
+					0x00050E87,  // ShipLargeDaintySload01
+					0x00089D2A,  // ShipLarge01Anim01 (movable static)
+				};
+				if (const auto dh = RE::TESDataHandler::GetSingleton()) {
+					if (const auto id = dh->LookupFormID(0x02B6F8, "Dragonborn.esm"); id != 0) {  // DLC2ShipLongBoat01NoLOD
+						set.insert(id);
+					}
+				}
+				return set;
+			}();
+			static const std::unordered_set<std::string> models = [] {
+				std::unordered_set<std::string> set;
+				for (const auto id : ids) {
+					if (const auto path = Lower(ModelOf(RE::TESForm::LookupByID(id))); !path.empty()) {
+						set.insert(path);
+					}
+				}
+				return set;
+			}();
+			return a_base && (ids.contains(a_base->GetFormID()) || (!a_lowerPath.empty() && models.contains(a_lowerPath)));
+		}
+
 		std::optional<Kind> Classify(RE::TESBoundObject* a_base)
 		{
 			if (!a_base) {
@@ -177,11 +216,16 @@ namespace Floaters
 				{
 					const auto& s = Settings::Get();
 					const auto  path = Lower(ModelOf(a_base));
-					auto        has = [&](const std::vector<std::string>& a_words) {
-                        return std::any_of(a_words.begin(), a_words.end(), [&](const std::string& w) { return path.find(w) != std::string::npos; });
+					auto        in = [](const std::string& a_text, const std::vector<std::string>& a_words) {
+                        return std::any_of(a_words.begin(), a_words.end(), [&](const std::string& w) { return a_text.find(w) != std::string::npos; });
 					};
-					if (!path.empty() && has(s.words) && !has(s.exclude) && !has(s.tetherWords)) {  // a rope never floats
-						kind = has(s.iceWords) ? Kind::kIce : Kind::kBoat;
+					// a record a mod adds for its own ship (ShipLongBoat03) has a boat word in its editor ID even when
+					// its mesh hasn't (editor IDs are only there with a mod that keeps them, such as powerofthree's Tweaks)
+					const char* edid = a_base->GetFormEditorID();
+					const bool  game = IsGameBoat(a_base, path);
+					const bool  named = in(path, s.words) || (edid && *edid && in(Lower(edid), s.words));
+					if (!path.empty() && (game || named) && !in(path, s.exclude) && !in(path, s.tetherWords)) {  // a rope never floats
+						kind = !game && in(path, s.iceWords) ? Kind::kIce : Kind::kBoat;
 					}
 				}
 				break;
@@ -1166,8 +1210,10 @@ namespace Floaters
 				}
 				f.phase = static_cast<double>(((f.id + 7919u * static_cast<std::uint32_t>(piece)) * 2654435761u) % 10000u) / 10000.0 * 2.0 * floatsim::kPi;
 
-				// the whole model moves: the see-through parts lying on the water (a floe's slush ring) stay put
-				if (node == root) {
+				// the whole model moves: the see-through parts lying on the water (a floe's slush ring) stay put. Ice only: a
+				// boat's see-through parts are its own hull (a modded hull's blended keel and waterline, Realistic Nord
+				// Ships' Hullalpha and Keelalpha), which have to go where the boat goes
+				if (node == root && a_kind == Kind::kIce) {
 					RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* a_geo) {
 						const auto alpha = a_geo ? a_geo->GetGeometryRuntimeData().alphaProperty.get() : nullptr;
 						if (alpha && (alpha->GetAlphaBlending() || alpha->GetAlphaTesting()) && std::abs(a_geo->worldBound.center.z - water) < 20.0f &&

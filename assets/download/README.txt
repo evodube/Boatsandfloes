@@ -7,8 +7,9 @@ lying in a boat rocks with it.
 
 - Every rowboat, longboat and ice floe that's really floating: upright, in the water, not resting on the ground.
   Beached boats, wrecks and icebergs stay put. Modded boats (rafts, canoes, barges and the like) and floes are found
-  by their model's name, with nothing to set up. The bigger the boat, the less your weight moves it: a longboat
-  barely dips.
+  by their model's name, with nothing to set up. Ship replacers that give the game's boats new models (DK's Realistic
+  Nord Ships and the like) work too: the game's own boats float whatever they look like. The bigger the boat, the
+  less your weight moves it: a longboat barely dips.
 - The Sea of Ghosts floe fields are one mesh per field in the game. The first time the game starts with Boats and Floes,
   it makes a copy of each field split into one piece per slab, so every slab tips on its own. They look exactly as
   before, and you stand right on the ice. Whatever floe meshes you have installed are the ones split, so mesh

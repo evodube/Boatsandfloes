@@ -138,14 +138,16 @@ namespace Split
                 }
             }
 		};
-		for (auto* o : data->GetFormArray<RE::TESObjectSTAT>()) {
-			consider(o);
-		}
-		for (auto* o : data->GetFormArray<RE::BGSMovableStatic>()) {
-			consider(o);
-		}
-		for (auto* o : data->GetFormArray<RE::TESObjectACTI>()) {
-			consider(o);
+		// The untyped arrays, cast form by form: GetFormArray<T>() only reinterprets the game's TESForm* array, and in a
+		// BGSMovableStatic the form sits 0x20 bytes in (after TESFullName and BGSDestructibleObjectForm), so its
+		// pointers were 0x20 off; reading a movable static's form type through them read junk, and now and then crashed
+		// at data loaded
+		for (const auto type : { RE::FormType::Static, RE::FormType::MovableStatic, RE::FormType::Activator }) {
+			for (auto* form : data->GetFormArray(type)) {
+				if (const auto obj = form ? form->As<RE::TESBoundObject>() : nullptr) {
+					consider(obj);
+				}
+			}
 		}
 
 		const auto start = std::chrono::steady_clock::now();

@@ -1,0 +1,7 @@
+
+  CommonLibSSE.vcxproj -> D:\a\Boatsandfloes\Boatsandfloes\build\extern\CommonLibSSE-NG\Release\CommonLibSSE.lib
+  __BoatsAndFloesPlugin.cpp
+  Split.cpp
+  Generating Code...
+     Creating library D:/a/Boatsandfloes/Boatsandfloes/build/Release/BoatsAndFloes.lib and object D:/a/Boatsandfloes/Boatsandfloes/build/Release/BoatsAndFloes.exp
+  BoatsAndFloes.vcxproj -> D:\a\Boatsandfloes\Boatsandfloes\build\Release\BoatsAndFloes.dll
